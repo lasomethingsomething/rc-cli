@@ -1,8 +1,18 @@
 package cli
 
 import (
+	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/spf13/cobra"
+
+	"github.com/runtimeconditions/rc-cli/internal/plugins"
+	"github.com/runtimeconditions/rc-cli/internal/process"
 )
 
 func TestWizardNonInteractiveRequiresLanguage(t *testing.T) {
@@ -18,25 +28,85 @@ func TestWizardNonInteractiveRequiresLanguage(t *testing.T) {
 	}
 }
 
-func TestWizardLanguageFlag(t *testing.T) {
-	for _, lang := range []string{"go", "typescript", "java", "python"} {
-		t.Run(lang, func(t *testing.T) {
-			code, out, errOut := invoke(t, "wizard", "--language", lang, "--dir", "apps/x", "--out", "p.yaml")
-			if code != 0 || errOut != "" {
-				t.Fatalf("code=%d out=%q errOut=%q", code, out, errOut)
-			}
-			for _, want := range []string{"1. language", "2. generate", "3. validate", "4. next", lang, "apps/x", "p.yaml"} {
-				if !strings.Contains(out, want) {
-					t.Fatalf("output missing %q:\n%s", want, out)
-				}
-			}
-		})
-	}
-}
-
 func TestWizardUnknownLanguage(t *testing.T) {
 	code, _, errOut := invoke(t, "wizard", "--language", "cobol")
 	if code != 2 || !strings.Contains(errOut, "cobol") {
 		t.Fatalf("code=%d errOut=%q", code, errOut)
+	}
+}
+
+// testWizardRoot builds the root command with the wizard wired to fake
+// dependencies, the same way testGoRoot swaps in a fake Go profiler API.
+func testWizardRoot(deps Dependencies, api goProfilerAPI) (*cobra.Command, *bytes.Buffer, *bytes.Buffer) {
+	var out, errOut bytes.Buffer
+	root := NewRootCommand(BuildInfo{}, IOStreams{Out: &out, ErrOut: &errOut})
+	current, _, _ := root.Find([]string{"wizard"})
+	root.RemoveCommand(current)
+	root.AddCommand(newWizardCommand(deps, api))
+	return root, &out, &errOut
+}
+
+func TestWizardGenerateGo(t *testing.T) {
+	project := t.TempDir()
+	profilePath := filepath.Join(t.TempDir(), "p.yaml")
+	root, out, errOut := testWizardRoot(DefaultDependencies(), testGoAPI())
+	root.SetArgs([]string{"wizard", "--language", "go", "--dir", project, "--out", profilePath})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("execute: %v (stderr %q)", err, errOut.String())
+	}
+	data, err := os.ReadFile(profilePath)
+	if err != nil {
+		t.Fatalf("profile not written: %v", err)
+	}
+	if string(data) != "kind: RuntimeConditionsProfile\n" {
+		t.Fatalf("unexpected profile content %q", data)
+	}
+	for _, want := range []string{"1. language", "2. generate", "3. validate", "4. next", "Stage 2 done", profilePath} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("output missing %q:\n%s", want, out.String())
+		}
+	}
+}
+
+type wizardFakeRunner struct {
+	lastSpec process.Spec
+}
+
+func (r *wizardFakeRunner) Run(_ context.Context, spec process.Spec) (int, error) {
+	if len(spec.Args) == 2 && spec.Args[0] == "--version" && spec.Args[1] == "--json" {
+		fmt.Fprint(spec.Stdout, `{"name":"fake","version":"v1.0.0","coreSchemas":["0.4.0"]}`)
+		return 0, nil
+	}
+	r.lastSpec = spec
+	return 0, nil
+}
+
+func TestWizardGenerateAddOnPassesArgsThrough(t *testing.T) {
+	runner := &wizardFakeRunner{}
+	deps := Dependencies{
+		Finder: plugins.Finder{
+			LookPath: func(string) (string, error) { return "/fake/rc-profiler-java", nil },
+			Getenv:   func(string) string { return "" },
+		},
+		Runner: runner,
+	}
+	project := t.TempDir()
+	profilePath := filepath.Join(t.TempDir(), "p.yaml")
+	root, out, errOut := testWizardRoot(deps, testGoAPI())
+	root.SetArgs([]string{"wizard", "--language", "java", "--dir", project, "--out", profilePath})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("execute: %v (stderr %q)", err, errOut.String())
+	}
+	wantArgs := []string{"generate", "--project", project, "--out", profilePath}
+	if len(runner.lastSpec.Args) != len(wantArgs) {
+		t.Fatalf("add-on args = %v, want %v", runner.lastSpec.Args, wantArgs)
+	}
+	for i := range wantArgs {
+		if runner.lastSpec.Args[i] != wantArgs[i] {
+			t.Fatalf("add-on args = %v, want %v", runner.lastSpec.Args, wantArgs)
+		}
+	}
+	if !strings.Contains(out.String(), "Stage 2 done") {
+		t.Fatalf("output missing stage completion:\n%s", out.String())
 	}
 }

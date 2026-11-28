@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/huh"
+	"github.com/runtimeconditions/go-rc-profiler/extractor"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
@@ -98,7 +99,39 @@ func chooseWizardLanguage(cmd *cobra.Command, flag string) (wizardLanguage, erro
 	return wizardLanguage{}, usageError{fmt.Errorf("--language is required when not running interactively (one of %s)", wizardLanguageIDs(langs))}
 }
 
-func newWizardCommand() *cobra.Command {
+func languageByID(id string) (plugins.Language, bool) {
+	for _, language := range plugins.Languages() {
+		if language.ID == id {
+			return language, true
+		}
+	}
+	return plugins.Language{}, false
+}
+
+// runWizardGenerate runs the existing generate path for the chosen language:
+// the linked Go profiler directly, or the installed add-on as a subprocess with
+// the same arguments the manual `rc profile <language> generate` command passes.
+func runWizardGenerate(cmd *cobra.Command, deps Dependencies, goAPI goProfilerAPI, languageID, dir, out string) error {
+	if languageID == "go" {
+		return generateGoProfile(cmd.Context(), goGenerateOptions{
+			Directory: dir,
+			Output:    out,
+			Identity:  extractor.GeneratedOptions{WorkloadVersion: "dev"},
+		}, goAPI, cmd.OutOrStdout())
+	}
+	language, ok := languageByID(languageID)
+	if !ok {
+		return usageError{fmt.Errorf("unknown language %q", languageID)}
+	}
+	langCmd := newLanguageCommand(language, deps)
+	langCmd.SetIn(cmd.InOrStdin())
+	langCmd.SetOut(cmd.OutOrStdout())
+	langCmd.SetErr(cmd.ErrOrStderr())
+	langCmd.SetArgs([]string{"generate", "--project", dir, "--out", out})
+	return langCmd.ExecuteContext(cmd.Context())
+}
+
+func newWizardCommand(deps Dependencies, goAPI goProfilerAPI) *cobra.Command {
 	var language, dir, out string
 	cmd := &cobra.Command{
 		Use:   "wizard",
@@ -118,8 +151,12 @@ func newWizardCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(stdout, "\nLanguage: %s\n", lang.display)
-			fmt.Fprintf(stdout, "Stage 2 (generate): rc profile %s generate --dir %s --out %s\n", lang.id, dir, out)
+			fmt.Fprintf(stdout, "\nStage 1 (language): %s\n", lang.display)
+			fmt.Fprintf(stdout, "Stage 2 (generate): profiling %s in %s\n", lang.id, dir)
+			if err := runWizardGenerate(cmd, deps, goAPI, lang.id, dir, out); err != nil {
+				return err
+			}
+			fmt.Fprintf(stdout, "Stage 2 done: Profile written to %s\n", out)
 			fmt.Fprintf(stdout, "Stage 3 (validate): rc profile validate %s\n", out)
 			fmt.Fprintln(stdout, "Stage 4 (next steps): local dev binder, Kratix deploy, or docs")
 			return nil
