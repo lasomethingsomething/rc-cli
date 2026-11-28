@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -131,8 +132,83 @@ func runWizardGenerate(cmd *cobra.Command, deps Dependencies, goAPI goProfilerAP
 	return langCmd.ExecuteContext(cmd.Context())
 }
 
+// wizardNext is a fulfillment option for a validated Profile.
+type wizardNext struct {
+	id      string
+	display string
+	detail  string
+}
+
+func wizardNextSteps() []wizardNext {
+	return []wizardNext{
+		{"local", "Fulfill locally with the dev binder", "binds the Profile to a local todos-api and Redis and smoke-tests /demo (rc-demos portable-profile)"},
+		{"kratix", "Deploy on a KinD cluster with Kratix", "Kratix fulfills the Profile from Promises and the catalog (rc-demos kratix scripts 00-05)"},
+		{"docs", "Read the guides", "https://runtimeconditions.io plus the Documentation section of the rc-demos README"},
+	}
+}
+
+// chooseWizardNext resolves the fulfillment choice from --next, or interactively
+// with a huh select on a terminal. Without a flag and without a terminal it
+// returns nil so the caller prints all options.
+func chooseWizardNext(cmd *cobra.Command, flag string) (*wizardNext, error) {
+	options := wizardNextSteps()
+	if flag != "" {
+		for i := range options {
+			if options[i].id == flag {
+				return &options[i], nil
+			}
+		}
+		ids := make([]string, 0, len(options))
+		for _, o := range options {
+			ids = append(ids, o.id)
+		}
+		return nil, usageError{fmt.Errorf("unknown next step %q: want one of %s", flag, strings.Join(ids, ", "))}
+	}
+	in := cmd.InOrStdin()
+	if f, ok := in.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
+		chosen := ""
+		huhOptions := make([]huh.Option[string], 0, len(options))
+		for _, o := range options {
+			huhOptions = append(huhOptions, huh.NewOption(o.display, o.id))
+		}
+		select_ := huh.NewSelect[string]().
+			Title("How do you want to fulfill the Profile?").
+			Options(huhOptions...).
+			Value(&chosen)
+		if err := huh.NewForm(huh.NewGroup(select_)).Run(); err != nil {
+			if errors.Is(err, huh.ErrUserAborted) {
+				return nil, ErrWizardCancelled
+			}
+			return nil, err
+		}
+		for i := range options {
+			if options[i].id == chosen {
+				return &options[i], nil
+			}
+		}
+	}
+	return nil, nil
+}
+
+// printWizardNextCommands prints the concrete commands or links for one option.
+func printWizardNextCommands(stdout io.Writer, id, profilePath string) {
+	switch id {
+	case "local":
+		fmt.Fprintf(stdout, "  git clone https://github.com/runtimeconditions/rc-demos.git && cd rc-demos\n")
+		fmt.Fprintf(stdout, "  PROFILE=%s portable-profile/scripts/run-dev.sh\n", profilePath)
+	case "kratix":
+		fmt.Fprintf(stdout, "  # in a clone of rc-demos, on a KinD cluster:\n")
+		fmt.Fprintf(stdout, "  kratix/scripts/00-check-prereqs.sh && kratix/scripts/01-install-kratix.sh\n")
+		fmt.Fprintf(stdout, "  kratix/scripts/02-install-promises.sh && kratix/scripts/03-deploy-catalog-and-provider.sh\n")
+		fmt.Fprintf(stdout, "  kratix/scripts/04-deploy-application-release.sh && kratix/scripts/05-smoke-test.sh\n")
+		fmt.Fprintln(stdout, "  # full walkthrough: docs/running-the-kratix-demo.md in rc-demos")
+	case "docs":
+		fmt.Fprintln(stdout, "  https://runtimeconditions.io")
+	}
+}
+
 func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profileValidateAPI) *cobra.Command {
-	var language, dir, out string
+	var language, dir, out, next string
 	var catalogs []string
 	cmd := &cobra.Command{
 		Use:   "wizard",
@@ -163,7 +239,20 @@ func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profil
 				return err
 			}
 			fmt.Fprintln(stdout, "Stage 3 done")
-			fmt.Fprintln(stdout, "Stage 4 (next steps): local dev binder, Kratix deploy, or docs")
+			fmt.Fprintln(stdout, "\nStage 4 (next steps):")
+			chosen, err := chooseWizardNext(cmd, next)
+			if err != nil {
+				return err
+			}
+			if chosen == nil {
+				for _, o := range wizardNextSteps() {
+					fmt.Fprintf(stdout, "  - %s: %s\n", o.id, o.detail)
+				}
+				fmt.Fprintln(stdout, "rerun with --next <local|kratix|docs> to print the commands for one option")
+				return nil
+			}
+			fmt.Fprintf(stdout, "  %s: %s\n", chosen.id, chosen.detail)
+			printWizardNextCommands(stdout, chosen.id, out)
 			return nil
 		},
 	}
@@ -171,5 +260,6 @@ func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profil
 	cmd.Flags().StringVar(&dir, "dir", ".", "workload directory to profile")
 	cmd.Flags().StringVar(&out, "out", "profile.yaml", "where to write the generated Profile")
 	cmd.Flags().StringArrayVar(&catalogs, "catalog", nil, "directory of extension definitions to validate against instead of downloading them (repeatable)")
+	cmd.Flags().StringVar(&next, "next", "", "fulfillment to show commands for: local, kratix or docs (default prints all options)")
 	return cmd
 }

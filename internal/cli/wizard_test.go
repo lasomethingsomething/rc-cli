@@ -130,6 +130,60 @@ func TestWizardGenerateAddOnPassesArgsThrough(t *testing.T) {
 	}
 }
 
+func TestWizardNextStepsDefaultListsAll(t *testing.T) {
+	project := t.TempDir()
+	profilePath := filepath.Join(t.TempDir(), "p.yaml")
+	root, out, _ := testWizardRoot(DefaultDependencies(), testGoAPI(), fakeValidateAPI(nil))
+	root.SetArgs([]string{"wizard", "--language", "go", "--dir", project, "--out", profilePath})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	for _, want := range []string{"Stage 4", "- local:", "- kratix:", "- docs:", "--next"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("output missing %q:\n%s", want, out.String())
+		}
+	}
+}
+
+func TestWizardNextStepCommands(t *testing.T) {
+	cases := []struct {
+		next string
+		want string
+	}{
+		{"local", "run-dev.sh"},
+		{"kratix", "kratix/scripts/05-smoke-test.sh"},
+		{"docs", "https://runtimeconditions.io"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.next, func(t *testing.T) {
+			project := t.TempDir()
+			profilePath := filepath.Join(t.TempDir(), "p.yaml")
+			root, out, _ := testWizardRoot(DefaultDependencies(), testGoAPI(), fakeValidateAPI(nil))
+			root.SetArgs([]string{"wizard", "--language", "go", "--dir", project, "--out", profilePath, "--next", tc.next})
+			if err := root.Execute(); err != nil {
+				t.Fatalf("execute: %v", err)
+			}
+			if !strings.Contains(out.String(), tc.want) {
+				t.Fatalf("output missing %q:\n%s", tc.want, out.String())
+			}
+			if !strings.Contains(out.String(), "Stage 3 done") {
+				t.Fatalf("expected validate stage to complete first:\n%s", out.String())
+			}
+		})
+	}
+}
+
+func TestWizardUnknownNextStep(t *testing.T) {
+	project := t.TempDir()
+	profilePath := filepath.Join(t.TempDir(), "p.yaml")
+	root, _, _ := testWizardRoot(DefaultDependencies(), testGoAPI(), fakeValidateAPI(nil))
+	root.SetArgs([]string{"wizard", "--language", "go", "--dir", project, "--out", profilePath, "--next", "bogus"})
+	err := root.Execute()
+	if err == nil || !strings.Contains(err.Error(), "bogus") {
+		t.Fatalf("expected unknown next step error, got %v", err)
+	}
+}
+
 func TestWizardValidateStageFailureStopsWorkflow(t *testing.T) {
 	project := t.TempDir()
 	profilePath := filepath.Join(t.TempDir(), "p.yaml")
