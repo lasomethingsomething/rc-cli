@@ -131,8 +131,9 @@ func runWizardGenerate(cmd *cobra.Command, deps Dependencies, goAPI goProfilerAP
 	return langCmd.ExecuteContext(cmd.Context())
 }
 
-func newWizardCommand(deps Dependencies, goAPI goProfilerAPI) *cobra.Command {
+func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profileValidateAPI) *cobra.Command {
 	var language, dir, out string
+	var catalogs []string
 	cmd := &cobra.Command{
 		Use:   "wizard",
 		Short: "Guided Runtime Conditions workflow",
@@ -157,7 +158,11 @@ func newWizardCommand(deps Dependencies, goAPI goProfilerAPI) *cobra.Command {
 				return err
 			}
 			fmt.Fprintf(stdout, "Stage 2 done: Profile written to %s\n", out)
-			fmt.Fprintf(stdout, "Stage 3 (validate): rc profile validate %s\n", out)
+			fmt.Fprintf(stdout, "Stage 3 (validate): validating %s\n", out)
+			if err := validateProfileFile(cmd.Context(), validateAPI, out, catalogs, cmd.InOrStdin(), cmd.ErrOrStderr()); err != nil {
+				return err
+			}
+			fmt.Fprintln(stdout, "Stage 3 done")
 			fmt.Fprintln(stdout, "Stage 4 (next steps): local dev binder, Kratix deploy, or docs")
 			return nil
 		},
@@ -165,5 +170,6 @@ func newWizardCommand(deps Dependencies, goAPI goProfilerAPI) *cobra.Command {
 	cmd.Flags().StringVar(&language, "language", "", "workload language: "+wizardLanguageIDs(wizardLanguages())+" (required when not interactive)")
 	cmd.Flags().StringVar(&dir, "dir", ".", "workload directory to profile")
 	cmd.Flags().StringVar(&out, "out", "profile.yaml", "where to write the generated Profile")
+	cmd.Flags().StringArrayVar(&catalogs, "catalog", nil, "directory of extension definitions to validate against instead of downloading them (repeatable)")
 	return cmd
 }

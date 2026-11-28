@@ -3,7 +3,9 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,19 +39,26 @@ func TestWizardUnknownLanguage(t *testing.T) {
 
 // testWizardRoot builds the root command with the wizard wired to fake
 // dependencies, the same way testGoRoot swaps in a fake Go profiler API.
-func testWizardRoot(deps Dependencies, api goProfilerAPI) (*cobra.Command, *bytes.Buffer, *bytes.Buffer) {
+func testWizardRoot(deps Dependencies, api goProfilerAPI, validateAPI profileValidateAPI) (*cobra.Command, *bytes.Buffer, *bytes.Buffer) {
 	var out, errOut bytes.Buffer
 	root := NewRootCommand(BuildInfo{}, IOStreams{Out: &out, ErrOut: &errOut})
 	current, _, _ := root.Find([]string{"wizard"})
 	root.RemoveCommand(current)
-	root.AddCommand(newWizardCommand(deps, api))
+	root.AddCommand(newWizardCommand(deps, api, validateAPI))
 	return root, &out, &errOut
+}
+
+func fakeValidateAPI(err error) profileValidateAPI {
+	return profileValidateAPI{
+		Validate: func([]byte, []string) error { return err },
+		Client:   &http.Client{},
+	}
 }
 
 func TestWizardGenerateGo(t *testing.T) {
 	project := t.TempDir()
 	profilePath := filepath.Join(t.TempDir(), "p.yaml")
-	root, out, errOut := testWizardRoot(DefaultDependencies(), testGoAPI())
+	root, out, errOut := testWizardRoot(DefaultDependencies(), testGoAPI(), fakeValidateAPI(nil))
 	root.SetArgs([]string{"wizard", "--language", "go", "--dir", project, "--out", profilePath})
 	if err := root.Execute(); err != nil {
 		t.Fatalf("execute: %v (stderr %q)", err, errOut.String())
@@ -61,7 +70,7 @@ func TestWizardGenerateGo(t *testing.T) {
 	if string(data) != "kind: RuntimeConditionsProfile\n" {
 		t.Fatalf("unexpected profile content %q", data)
 	}
-	for _, want := range []string{"1. language", "2. generate", "3. validate", "4. next", "Stage 2 done", profilePath} {
+	for _, want := range []string{"1. language", "2. generate", "3. validate", "4. next", "Stage 2 done", "Stage 3 done", profilePath} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("output missing %q:\n%s", want, out.String())
 		}
@@ -78,6 +87,16 @@ func (r *wizardFakeRunner) Run(_ context.Context, spec process.Spec) (int, error
 		return 0, nil
 	}
 	r.lastSpec = spec
+	// Emulate the add-on writing the profile to --out so the validate stage can read it.
+	if len(spec.Args) > 0 && spec.Args[0] == "generate" {
+		for i, arg := range spec.Args {
+			if arg == "--out" && i+1 < len(spec.Args) {
+				if err := os.WriteFile(spec.Args[i+1], []byte("kind: RuntimeConditionsProfile\n"), 0o644); err != nil {
+					return 1, err
+				}
+			}
+		}
+	}
 	return 0, nil
 }
 
@@ -92,7 +111,7 @@ func TestWizardGenerateAddOnPassesArgsThrough(t *testing.T) {
 	}
 	project := t.TempDir()
 	profilePath := filepath.Join(t.TempDir(), "p.yaml")
-	root, out, errOut := testWizardRoot(deps, testGoAPI())
+	root, out, errOut := testWizardRoot(deps, testGoAPI(), fakeValidateAPI(nil))
 	root.SetArgs([]string{"wizard", "--language", "java", "--dir", project, "--out", profilePath})
 	if err := root.Execute(); err != nil {
 		t.Fatalf("execute: %v (stderr %q)", err, errOut.String())
@@ -108,5 +127,23 @@ func TestWizardGenerateAddOnPassesArgsThrough(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "Stage 2 done") {
 		t.Fatalf("output missing stage completion:\n%s", out.String())
+	}
+}
+
+func TestWizardValidateStageFailureStopsWorkflow(t *testing.T) {
+	project := t.TempDir()
+	profilePath := filepath.Join(t.TempDir(), "p.yaml")
+	validateErr := errors.New("profile does not match extension")
+	root, out, _ := testWizardRoot(DefaultDependencies(), testGoAPI(), fakeValidateAPI(validateErr))
+	root.SetArgs([]string{"wizard", "--language", "go", "--dir", project, "--out", profilePath})
+	err := root.Execute()
+	if !errors.Is(err, validateErr) {
+		t.Fatalf("expected validate error, got %v", err)
+	}
+	if strings.Contains(out.String(), "Stage 4") {
+		t.Fatalf("workflow continued past failed validation:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "Stage 2 done") {
+		t.Fatalf("expected generate to complete before validate failed:\n%s", out.String())
 	}
 }
