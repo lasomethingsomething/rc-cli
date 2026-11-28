@@ -18,6 +18,32 @@ import (
 // ErrWizardCancelled signals the user aborted an interactive wizard step.
 var ErrWizardCancelled = errors.New("wizard cancelled")
 
+// errNotInteractive means stdin is not a terminal, so no huh form can run.
+var errNotInteractive = errors.New("not interactive")
+
+// runWizardSelect shows a huh select when stdin is a terminal and returns the
+// chosen id. It returns errNotInteractive otherwise, and ErrWizardCancelled
+// when the user aborts with Esc.
+func runWizardSelect(cmd *cobra.Command, title string, options []huh.Option[string]) (string, error) {
+	in := cmd.InOrStdin()
+	f, ok := in.(*os.File)
+	if !ok || !term.IsTerminal(int(f.Fd())) {
+		return "", errNotInteractive
+	}
+	chosen := ""
+	picker := huh.NewSelect[string]().
+		Title(title).
+		Options(options...).
+		Value(&chosen)
+	if err := huh.NewForm(huh.NewGroup(picker)).Run(); err != nil {
+		if errors.Is(err, huh.ErrUserAborted) {
+			return "", ErrWizardCancelled
+		}
+		return "", err
+	}
+	return chosen, nil
+}
+
 // wizardStage is one named step of the guided workflow.
 type wizardStage struct {
 	name   string
@@ -70,36 +96,30 @@ func chooseWizardLanguage(cmd *cobra.Command, flag string) (wizardLanguage, erro
 		}
 		return wizardLanguage{}, usageError{fmt.Errorf("unknown language %q: want one of %s", flag, wizardLanguageIDs(langs))}
 	}
-	in := cmd.InOrStdin()
-	if f, ok := in.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
-		chosen := ""
-		options := make([]huh.Option[string], 0, len(langs))
-		for _, l := range langs {
-			label := l.display
-			if l.hint != "" {
-				label += " (add-on: " + l.hint + ")"
-			}
-			options = append(options, huh.NewOption(label, l.id))
+	options := make([]huh.Option[string], 0, len(langs))
+	for _, l := range langs {
+		label := l.display
+		if l.hint != "" {
+			label += " (add-on: " + l.hint + ")"
 		}
-		select_ := huh.NewSelect[string]().
-			Title("Workload language").
-			Options(options...).
-			Value(&chosen)
-		if err := huh.NewForm(huh.NewGroup(select_)).Run(); err != nil {
-			if errors.Is(err, huh.ErrUserAborted) {
-				return wizardLanguage{}, ErrWizardCancelled
-			}
-			return wizardLanguage{}, err
+		options = append(options, huh.NewOption(label, l.id))
+	}
+	chosen, err := runWizardSelect(cmd, "Workload language", options)
+	if err != nil {
+		if errors.Is(err, errNotInteractive) {
+			return wizardLanguage{}, usageError{fmt.Errorf("--language is required when not running interactively (one of %s)", wizardLanguageIDs(langs))}
 		}
-		for _, l := range langs {
-			if l.id == chosen {
-				return l, nil
-			}
+		return wizardLanguage{}, err
+	}
+	for _, l := range langs {
+		if l.id == chosen {
+			return l, nil
 		}
 	}
-	return wizardLanguage{}, usageError{fmt.Errorf("--language is required when not running interactively (one of %s)", wizardLanguageIDs(langs))}
+	return wizardLanguage{}, usageError{fmt.Errorf("unknown language %q", chosen)}
 }
 
+// languageByID finds an add-on language by its command word.
 func languageByID(id string) (plugins.Language, bool) {
 	for _, language := range plugins.Languages() {
 		if language.ID == id {
@@ -164,30 +184,23 @@ func chooseWizardNext(cmd *cobra.Command, flag string) (*wizardNext, error) {
 		}
 		return nil, usageError{fmt.Errorf("unknown next step %q: want one of %s", flag, strings.Join(ids, ", "))}
 	}
-	in := cmd.InOrStdin()
-	if f, ok := in.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
-		chosen := ""
-		huhOptions := make([]huh.Option[string], 0, len(options))
-		for _, o := range options {
-			huhOptions = append(huhOptions, huh.NewOption(o.display, o.id))
+	huhOptions := make([]huh.Option[string], 0, len(options))
+	for _, o := range options {
+		huhOptions = append(huhOptions, huh.NewOption(o.display, o.id))
+	}
+	chosen, err := runWizardSelect(cmd, "How do you want to fulfill the Profile?", huhOptions)
+	if err != nil {
+		if errors.Is(err, errNotInteractive) {
+			return nil, nil
 		}
-		select_ := huh.NewSelect[string]().
-			Title("How do you want to fulfill the Profile?").
-			Options(huhOptions...).
-			Value(&chosen)
-		if err := huh.NewForm(huh.NewGroup(select_)).Run(); err != nil {
-			if errors.Is(err, huh.ErrUserAborted) {
-				return nil, ErrWizardCancelled
-			}
-			return nil, err
-		}
-		for i := range options {
-			if options[i].id == chosen {
-				return &options[i], nil
-			}
+		return nil, err
+	}
+	for i := range options {
+		if options[i].id == chosen {
+			return &options[i], nil
 		}
 	}
-	return nil, nil
+	return nil, usageError{fmt.Errorf("unknown next step %q", chosen)}
 }
 
 // printWizardNextCommands prints the concrete commands or links for one option.
