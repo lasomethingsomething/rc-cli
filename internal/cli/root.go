@@ -64,6 +64,9 @@ func ExecuteWith(ctx context.Context, args []string, build BuildInfo, streams IO
 	if errors.As(err, &exit) {
 		return exit.code
 	}
+	if errors.Is(err, ErrWizardCancelled) {
+		return 0
+	}
 	fmt.Fprintf(streams.ErrOut, "rc: %v\n", err)
 	if errors.Is(err, context.Canceled) {
 		return 130
@@ -109,7 +112,7 @@ func NewRootCommandWith(build BuildInfo, streams IOStreams, deps Dependencies) *
 	root.SetErr(streams.ErrOut)
 	root.SetVersionTemplate("{{printf \"%s %s (%s)\\n\" .Name .Version (index .Annotations \"commit\")}}")
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageError{err} })
-	root.AddCommand(newVersionCommand(build), newCompletionCommand(), newProfileCommand(deps), newPluginsCommand(deps), newBindingsCommand())
+	root.AddCommand(newVersionCommand(build), newCompletionCommand(), newProfileCommand(deps), newPluginsCommand(deps), newBindingsCommand(), newWizardCommand())
 	root.InitDefaultHelpCmd()
 	for _, cmd := range root.Commands() {
 		if cmd.Name() == "help" {
