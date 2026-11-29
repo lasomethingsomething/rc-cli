@@ -3,8 +3,8 @@ package cli
 import (
 	"bytes"
 	"crypto/sha256"
-	"errors"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
