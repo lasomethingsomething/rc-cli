@@ -95,9 +95,14 @@ generation leaves an existing `--out` file unchanged.
 
 ## Guided wizard (MVP)
 
-Build a wizard binary into your home directory:
+The wizard MVP is not on upstream `main` yet: it lives on the `wizard-mvp`
+branch of the fork
+[lasomethingsomething/rc-cli](https://github.com/lasomethingsomething/rc-cli/tree/wizard-mvp).
+Clone that branch and build a wizard binary into your home directory:
 
 ```sh
+git clone --branch wizard-mvp https://github.com/lasomethingsomething/rc-cli.git
+cd rc-cli
 go run ./scripts/build.go --output ~/rc-wizard --version wizard-mvp --commit $(git rev-parse --short HEAD)
 ```
 
