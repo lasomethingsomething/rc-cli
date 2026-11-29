@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -40,11 +41,15 @@ func TestWizardUnknownLanguage(t *testing.T) {
 // testWizardRoot builds the root command with the wizard wired to fake
 // dependencies, the same way testGoRoot swaps in a fake Go profiler API.
 func testWizardRoot(deps Dependencies, api goProfilerAPI, validateAPI profileValidateAPI) (*cobra.Command, *bytes.Buffer, *bytes.Buffer) {
+	return testWizardRootWithRunner(deps, api, validateAPI, func(string, string, io.Writer, io.Writer) error { return nil })
+}
+
+func testWizardRootWithRunner(deps Dependencies, api goProfilerAPI, validateAPI profileValidateAPI, runner devBinderRunner) (*cobra.Command, *bytes.Buffer, *bytes.Buffer) {
 	var out, errOut bytes.Buffer
 	root := NewRootCommand(BuildInfo{}, IOStreams{Out: &out, ErrOut: &errOut})
 	current, _, _ := root.Find([]string{"wizard"})
 	root.RemoveCommand(current)
-	root.AddCommand(newWizardCommand(deps, api, validateAPI))
+	root.AddCommand(newWizardCommand(deps, api, validateAPI, runner))
 	return root, &out, &errOut
 }
 
@@ -150,7 +155,6 @@ func TestWizardNextStepCommands(t *testing.T) {
 		next string
 		want string
 	}{
-		{"local", "run-dev.sh"},
 		{"kratix", "kratix/scripts/05-smoke-test.sh"},
 		{"docs", "https://runtimeconditions.io"},
 	}
@@ -166,18 +170,32 @@ func TestWizardNextStepCommands(t *testing.T) {
 			if !strings.Contains(out.String(), tc.want) {
 				t.Fatalf("output missing %q:\n%s", tc.want, out.String())
 			}
-			if tc.next == "local" {
-				if !strings.Contains(out.String(), "PROFILE="+profilePath+" ") {
-					t.Fatalf("local step must use the absolute profile path, got:\n%s", out.String())
-				}
-				if !strings.Contains(out.String(), "[ -d rc-demos ] || git clone") || !strings.Contains(out.String(), "\n    cd rc-demos\n") {
-					t.Fatalf("local step must be re-runnable when rc-demos already exists, got:\n%s", out.String())
-				}
-			}
 			if !strings.Contains(out.String(), "Stage 3 done") {
 				t.Fatalf("expected validate stage to complete first:\n%s", out.String())
 			}
 		})
+	}
+}
+
+func TestWizardNextLocalRunsTheDevBinder(t *testing.T) {
+	project := testGoProject(t)
+	profilePath := filepath.Join(t.TempDir(), "p.yaml")
+	var gotDir, gotProfile string
+	runner := func(workDir, profile string, stdout, _ io.Writer) error {
+		gotDir, gotProfile = workDir, profile
+		fmt.Fprintf(stdout, "running dev binder with PROFILE=%s\n", profile)
+		return nil
+	}
+	root, out, _ := testWizardRootWithRunner(DefaultDependencies(), testGoAPI(), fakeValidateAPI(nil), runner)
+	root.SetArgs([]string{"wizard", "--language", "go", "--dir", project, "--out", profilePath, "--next", "local"})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	if gotProfile != profilePath || gotDir != project {
+		t.Fatalf("dev binder runner got dir=%q profile=%q, want dir=%q profile=%q", gotDir, gotProfile, project, profilePath)
+	}
+	if !strings.Contains(out.String(), "PROFILE="+profilePath) || !strings.Contains(out.String(), "bound locally") {
+		t.Fatalf("expected the local step to run the binder with the absolute profile path, got:\n%s", out.String())
 	}
 }
 

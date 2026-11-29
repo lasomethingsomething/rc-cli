@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -441,6 +442,35 @@ func localStepWarning(unconfigured int) string {
 	return fmt.Sprintf("; warning: %d condition(s) declare no configuration, which the dev binder rejects (rc-demos#14)", unconfigured)
 }
 
+// devBinderRunner runs the rc-demos dev binder against a Profile. It is a
+// parameter of the wizard command so tests can replace it.
+type devBinderRunner func(workDir, profilePath string, stdout, stderr io.Writer) error
+
+// runDevBinder clones rc-demos into workDir when needed (or reuses workDir
+// itself when it already is an rc-demos checkout), then runs the dev binder
+// script there with PROFILE set to the absolute profile path.
+func runDevBinder(workDir, profilePath string, stdout, stderr io.Writer) error {
+	demoDir := workDir
+	if _, err := os.Stat(filepath.Join(demoDir, "portable-profile", "scripts", "run-dev.sh")); err != nil {
+		demoDir = filepath.Join(workDir, "rc-demos")
+		if _, err := os.Stat(demoDir); errors.Is(err, os.ErrNotExist) {
+			fmt.Fprintf(stdout, "cloning rc-demos into %s\n", demoDir)
+			clone := exec.Command("git", "clone", "https://github.com/runtimeconditions/rc-demos.git", demoDir)
+			clone.Stdout, clone.Stderr = stdout, stderr
+			if err := clone.Run(); err != nil {
+				return err
+			}
+		}
+	}
+	script := filepath.Join(demoDir, "portable-profile", "scripts", "run-dev.sh")
+	fmt.Fprintf(stdout, "running %s with PROFILE=%s\n", script, profilePath)
+	cmd := exec.Command("sh", script)
+	cmd.Dir = demoDir
+	cmd.Env = append(os.Environ(), "PROFILE="+profilePath)
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	return cmd.Run()
+}
+
 // printWizardNextCommands prints the concrete commands or links for one option.
 // profilePath must be absolute: the local option changes directory first.
 func printWizardNextCommands(stdout io.Writer, id, profilePath string) {
@@ -462,7 +492,7 @@ func printWizardNextCommands(stdout io.Writer, id, profilePath string) {
 	}
 }
 
-func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profileValidateAPI) *cobra.Command {
+func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profileValidateAPI, runner devBinderRunner) *cobra.Command {
 	var task, language, dir, out, next, namespace, name, version string
 	var catalogs []string
 	cmd := &cobra.Command{
@@ -536,6 +566,13 @@ func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profil
 				detail += warning
 			}
 			fmt.Fprintf(stdout, "  %s %s\n", palette.name.Render(chosen.id+":"), palette.detail.Render(detail))
+			if chosen.id == "local" {
+				if err := runner(dir, profilePath, stdout, cmd.ErrOrStderr()); err != nil {
+					return err
+				}
+				fmt.Fprintf(stdout, "\n%s\n", palette.done.Render("Wizard complete: your Profile at "+profilePath+" was generated, validated, and bound locally."))
+				return nil
+			}
 			printWizardNextCommands(stdout, chosen.id, profilePath)
 			fmt.Fprintf(stdout, "\n%s\n", palette.done.Render("Wizard complete: your Profile at "+profilePath+" is generated and validated; run the commands above to fulfill it."))
 			return nil
@@ -546,7 +583,7 @@ func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profil
 	cmd.Flags().StringVar(&dir, "dir", ".", "workload directory to profile, or parent directory to scaffold the extension in")
 	cmd.Flags().StringVar(&out, "out", "profile.yaml", "where to write the generated Profile")
 	cmd.Flags().StringArrayVar(&catalogs, "catalog", nil, "directory of extension definitions to validate against instead of downloading them (repeatable)")
-	cmd.Flags().StringVar(&next, "next", "", "fulfillment to show commands for: local, kratix or docs (default prints all options)")
+	cmd.Flags().StringVar(&next, "next", "", "fulfillment to run or print: local runs the dev binder, kratix and docs print commands (default prints all options)")
 	cmd.Flags().StringVar(&namespace, "namespace", "", "extension namespace for the extension task (required when not interactive)")
 	cmd.Flags().StringVar(&name, "name", "", "extension name for the extension task (required when not interactive)")
 	cmd.Flags().StringVar(&version, "version", "0.1.0", "version of the first extension release to scaffold")
