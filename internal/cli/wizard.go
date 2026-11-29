@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/charmbracelet/huh"
@@ -98,11 +99,7 @@ func chooseWizardLanguage(cmd *cobra.Command, flag string) (wizardLanguage, erro
 	}
 	options := make([]huh.Option[string], 0, len(langs))
 	for _, l := range langs {
-		label := l.display
-		if l.hint != "" {
-			label += " (add-on: " + l.hint + ")"
-		}
-		options = append(options, huh.NewOption(label, l.id))
+		options = append(options, huh.NewOption(l.display, l.id))
 	}
 	chosen, err := runWizardSelect(cmd, "Workload language", options)
 	if err != nil {
@@ -161,7 +158,7 @@ type wizardNext struct {
 
 func wizardNextSteps() []wizardNext {
 	return []wizardNext{
-		{"local", "Fulfill locally with the dev binder", "binds the Profile to a local todos-api and Redis and smoke-tests /demo (rc-demos portable-profile)"},
+		{"local", "Fulfill locally with the dev binder", "binds the Profile to local resources and smoke-tests the app (rc-demos portable-profile)"},
 		{"kratix", "Deploy on a KinD cluster with Kratix", "Kratix fulfills the Profile from Promises and the catalog (rc-demos kratix scripts 00-05)"},
 		{"docs", "Read the guides", "https://runtimeconditions.io plus the Documentation section of the rc-demos README"},
 	}
@@ -204,6 +201,7 @@ func chooseWizardNext(cmd *cobra.Command, flag string) (*wizardNext, error) {
 }
 
 // printWizardNextCommands prints the concrete commands or links for one option.
+// profilePath must be absolute: the local option changes directory first.
 func printWizardNextCommands(stdout io.Writer, id, profilePath string) {
 	switch id {
 	case "local":
@@ -241,13 +239,17 @@ func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profil
 			if err != nil {
 				return err
 			}
+			profilePath, err := filepath.Abs(out)
+			if err != nil {
+				return err
+			}
 			fmt.Fprintf(stdout, "\nStage 1 (language): %s\n", lang.display)
 			fmt.Fprintf(stdout, "Stage 2 (generate): profiling %s in %s\n", lang.id, dir)
 			if err := runWizardGenerate(cmd, deps, goAPI, lang.id, dir, out); err != nil {
 				return err
 			}
-			fmt.Fprintf(stdout, "Stage 2 done: Profile written to %s\n", out)
-			fmt.Fprintf(stdout, "Stage 3 (validate): validating %s\n", out)
+			fmt.Fprintf(stdout, "Stage 2 done: Profile written to %s\n", profilePath)
+			fmt.Fprintf(stdout, "Stage 3 (validate): validating %s\n", profilePath)
 			if err := validateProfileFile(cmd.Context(), validateAPI, out, catalogs, cmd.InOrStdin(), cmd.ErrOrStderr()); err != nil {
 				return err
 			}
@@ -265,7 +267,7 @@ func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profil
 				return nil
 			}
 			fmt.Fprintf(stdout, "  %s: %s\n", chosen.id, chosen.detail)
-			printWizardNextCommands(stdout, chosen.id, out)
+			printWizardNextCommands(stdout, chosen.id, profilePath)
 			return nil
 		},
 	}
