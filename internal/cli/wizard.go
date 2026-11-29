@@ -582,7 +582,7 @@ func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profil
 			fmt.Fprintf(stdout, "  %s %s\n", palette.name.Render(chosen.id+":"), palette.detail.Render(detail))
 			if chosen.id == "local" {
 				if unconfigured > 0 {
-					fmt.Fprintf(stdout, "  %s\n", palette.detail.Render(fmt.Sprintf("skipping the dev binder: %d condition(s) declare no configuration, which it rejects (rc-demos#14); choose kratix or docs instead", unconfigured)))
+					fmt.Fprintf(stdout, "  %s\n", palette.detail.Render(fmt.Sprintf("skipping the dev binder: %d condition(s) declare no configuration, which it rejects (rc-demos#14); add a configuration block (e.g. configuration.env) to those conditions to fulfill locally, or choose kratix or docs", unconfigured)))
 					fmt.Fprintf(stdout, "\n%s\n", palette.done.Render("Wizard complete: Profile generated and validated at "+profilePath+"; local fulfillment skipped (rc-demos#14)."))
 					return nil
 				}
