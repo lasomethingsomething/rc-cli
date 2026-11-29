@@ -460,6 +460,11 @@ func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profil
 				return err
 			}
 			fmt.Fprintf(stdout, "\n%s %s\n", palette.name.Render("Stage 1 (language):"), lang.display)
+			if lang.id == "go" {
+				if _, err := os.Stat(filepath.Join(dir, "go.mod")); err != nil {
+					return usageError{fmt.Errorf("--dir must be the workload's Go module root (a directory containing go.mod); %s has no go.mod", dir)}
+				}
+			}
 			fmt.Fprintf(stdout, "%s profiling %s in %s\n", palette.name.Render("Stage 2 (generate):"), lang.id, dir)
 			if err := runWizardGenerate(cmd, deps, goAPI, lang.id, dir, out); err != nil {
 				return err

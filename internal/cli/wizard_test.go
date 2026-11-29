@@ -56,7 +56,7 @@ func fakeValidateAPI(err error) profileValidateAPI {
 }
 
 func TestWizardGenerateGo(t *testing.T) {
-	project := t.TempDir()
+	project := testGoProject(t)
 	profilePath := filepath.Join(t.TempDir(), "p.yaml")
 	root, out, errOut := testWizardRoot(DefaultDependencies(), testGoAPI(), fakeValidateAPI(nil))
 	root.SetArgs([]string{"wizard", "--language", "go", "--dir", project, "--out", profilePath})
@@ -109,7 +109,7 @@ func TestWizardGenerateAddOnPassesArgsThrough(t *testing.T) {
 		},
 		Runner: runner,
 	}
-	project := t.TempDir()
+	project := testGoProject(t)
 	profilePath := filepath.Join(t.TempDir(), "p.yaml")
 	root, out, errOut := testWizardRoot(deps, testGoAPI(), fakeValidateAPI(nil))
 	root.SetArgs([]string{"wizard", "--language", "java", "--dir", project, "--out", profilePath})
@@ -131,7 +131,7 @@ func TestWizardGenerateAddOnPassesArgsThrough(t *testing.T) {
 }
 
 func TestWizardNextStepsDefaultListsAll(t *testing.T) {
-	project := t.TempDir()
+	project := testGoProject(t)
 	profilePath := filepath.Join(t.TempDir(), "p.yaml")
 	root, out, _ := testWizardRoot(DefaultDependencies(), testGoAPI(), fakeValidateAPI(nil))
 	root.SetArgs([]string{"wizard", "--language", "go", "--dir", project, "--out", profilePath})
@@ -156,7 +156,7 @@ func TestWizardNextStepCommands(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.next, func(t *testing.T) {
-			project := t.TempDir()
+			project := testGoProject(t)
 			profilePath := filepath.Join(t.TempDir(), "p.yaml")
 			root, out, _ := testWizardRoot(DefaultDependencies(), testGoAPI(), fakeValidateAPI(nil))
 			root.SetArgs([]string{"wizard", "--language", "go", "--dir", project, "--out", profilePath, "--next", tc.next})
@@ -177,7 +177,7 @@ func TestWizardNextStepCommands(t *testing.T) {
 }
 
 func TestWizardUnknownNextStep(t *testing.T) {
-	project := t.TempDir()
+	project := testGoProject(t)
 	profilePath := filepath.Join(t.TempDir(), "p.yaml")
 	root, _, _ := testWizardRoot(DefaultDependencies(), testGoAPI(), fakeValidateAPI(nil))
 	root.SetArgs([]string{"wizard", "--language", "go", "--dir", project, "--out", profilePath, "--next", "bogus"})
@@ -188,7 +188,7 @@ func TestWizardUnknownNextStep(t *testing.T) {
 }
 
 func TestWizardValidateStageFailureStopsWorkflow(t *testing.T) {
-	project := t.TempDir()
+	project := testGoProject(t)
 	profilePath := filepath.Join(t.TempDir(), "p.yaml")
 	validateErr := errors.New("profile does not match extension")
 	root, out, _ := testWizardRoot(DefaultDependencies(), testGoAPI(), fakeValidateAPI(validateErr))
@@ -202,5 +202,22 @@ func TestWizardValidateStageFailureStopsWorkflow(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "Stage 2 done") {
 		t.Fatalf("expected generate to complete before validate failed:\n%s", out.String())
+	}
+}
+
+// testGoProject returns a temp dir that looks like a Go module root.
+func testGoProject(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/testproj\n\ngo 1.24\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestWizardGoRequiresModuleRoot(t *testing.T) {
+	code, _, errOut := invoke(t, "wizard", "--language", "go", "--dir", t.TempDir())
+	if code != 2 || !strings.Contains(errOut, "go.mod") {
+		t.Fatalf("code=%d errOut=%q", code, errOut)
 	}
 }
