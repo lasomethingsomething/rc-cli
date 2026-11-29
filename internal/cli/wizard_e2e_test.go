@@ -121,12 +121,16 @@ func TestWizardEndToEndLocalRun(t *testing.T) {
 	for _, want := range []string{
 		"Stage 2 done: Profile written to " + profileAbs,
 		"Stage 3 done",
-		"bound PROFILE=" + profileAbs,
-		"bound locally",
+		"skipping the dev binder",
+		"rc-demos#14",
+		"local fulfillment skipped",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("output missing %q:\n%s", want, got)
 		}
+	}
+	if strings.Contains(got, "bound PROFILE=") {
+		t.Fatalf("binder must not run for an unfulfillable Profile:\n%s", got)
 	}
 	if _, err := os.Stat(profileAbs); err != nil {
 		t.Fatalf("profile not written: %v", err)

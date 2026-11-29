@@ -557,7 +557,8 @@ func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profil
 			}
 			fmt.Fprintln(stdout, palette.done.Render("Stage 3 done"))
 			fmt.Fprintf(stdout, "\n%s\n", palette.name.Render("Stage 4 (next steps):"))
-			warning := localStepWarning(countUnconfiguredConditions(profilePath))
+			unconfigured := countUnconfiguredConditions(profilePath)
+			warning := localStepWarning(unconfigured)
 			chosen, err := chooseWizardNext(cmd, next)
 			if err != nil {
 				return err
@@ -580,6 +581,11 @@ func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profil
 			}
 			fmt.Fprintf(stdout, "  %s %s\n", palette.name.Render(chosen.id+":"), palette.detail.Render(detail))
 			if chosen.id == "local" {
+				if unconfigured > 0 {
+					fmt.Fprintf(stdout, "  %s\n", palette.detail.Render(fmt.Sprintf("skipping the dev binder: %d condition(s) declare no configuration, which it rejects (rc-demos#14); choose kratix or docs instead", unconfigured)))
+					fmt.Fprintf(stdout, "\n%s\n", palette.done.Render("Wizard complete: Profile generated and validated at "+profilePath+"; local fulfillment skipped (rc-demos#14)."))
+					return nil
+				}
 				if err := runner(dir, profilePath, stdout, cmd.ErrOrStderr()); err != nil {
 					return err
 				}

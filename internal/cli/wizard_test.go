@@ -322,3 +322,28 @@ func TestRunDevBinderFromRelativeWorkDir(t *testing.T) {
 		t.Fatalf("expected the binder script to run with PROFILE set, got:\n%s", out.String())
 	}
 }
+
+func TestWizardNextLocalSkipsBinderWhenUnfulfillable(t *testing.T) {
+	project := testGoProject(t)
+	profilePath := filepath.Join(t.TempDir(), "p.yaml")
+	api := testGoAPI()
+	api.Marshal = func(map[string]any) ([]byte, error) {
+		return []byte("kind: RuntimeConditionsProfile\nconditions:\n  - name: cache-1\n    kind: cache\n"), nil
+	}
+	runnerCalled := false
+	runner := func(string, string, io.Writer, io.Writer) error {
+		runnerCalled = true
+		return nil
+	}
+	root, out, _ := testWizardRootWithRunner(DefaultDependencies(), api, fakeValidateAPI(nil), runner)
+	root.SetArgs([]string{"wizard", "--language", "go", "--dir", project, "--out", profilePath, "--next", "local"})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	if runnerCalled {
+		t.Fatalf("binder must not run when the Profile has unconfigured conditions:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "skipping the dev binder") || !strings.Contains(out.String(), "rc-demos#14") {
+		t.Fatalf("expected a clear skip message, got:\n%s", out.String())
+	}
+}
