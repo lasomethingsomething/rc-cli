@@ -446,6 +446,31 @@ func localStepWarning(unconfigured int) string {
 	return fmt.Sprintf("; warning: %d condition(s) declare no configuration, which the dev binder rejects (rc-demos#14)", unconfigured)
 }
 
+// localAction is what stage 4 does for the local option.
+type localAction int
+
+const (
+	// localSkip prints the command block plus the not-running note; never runs.
+	localSkip localAction = iota
+	// localPrompt shows the pre-filled run prompt on a terminal.
+	localPrompt
+	// localRun executes the command directly (non-interactive).
+	localRun
+)
+
+// decideLocalAction picks the stage-4 local behavior. An unfulfillable
+// Profile is always skipped, in every mode: the wizard never offers to run
+// the dev binder into a failure it already predicted (rc-demos#14).
+func decideLocalAction(interactive bool, unconfigured int) localAction {
+	if unconfigured > 0 {
+		return localSkip
+	}
+	if interactive {
+		return localPrompt
+	}
+	return localRun
+}
+
 // devBinderRunner runs one shell command. It is a parameter of the wizard
 // command so tests can replace it.
 type devBinderRunner func(command string, stdout, stderr io.Writer) error
@@ -615,15 +640,15 @@ func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profil
 				if err != nil {
 					return err
 				}
-				if unconfigured > 0 {
+				switch decideLocalAction(isTerminal(cmd), unconfigured) {
+				case localSkip:
 					// Known-unfulfillable: never offer to run it. Show the command
 					// block once, then say plainly why it is not run.
 					printWizardNextCommands(stdout, chosen.id, profilePath)
 					fmt.Fprintf(stdout, "  %s\n", palette.detail.Render(fmt.Sprintf("not running it: %d condition(s) declare no configuration, which the dev binder rejects (rc-demos#14); add a configuration block (e.g. configuration.env) to those conditions first", unconfigured)))
 					fmt.Fprintf(stdout, "\n%s\n", palette.done.Render("Wizard complete: Profile at "+profilePath+" (generated and validated); local fulfillment skipped (rc-demos#14)."))
 					return nil
-				}
-				if isTerminal(cmd) {
+				case localPrompt:
 					// Interactive: the command appears once, ready in the
 					// prompt. Enter runs it as-is, editing changes it, esc skips.
 					edited, err := runWizardCommandPrompt(cmd, "Run this command? (enter runs it, esc skips)", command)

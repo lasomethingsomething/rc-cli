@@ -351,3 +351,24 @@ func TestWizardNextLocalSkipsBinderWhenUnfulfillable(t *testing.T) {
 		t.Fatalf("expected a clear skip message, got:\n%s", out.String())
 	}
 }
+
+// TestDecideLocalAction locks the stage-4 local behavior matrix: an
+// unfulfillable Profile is always skipped (never prompted, never run), a
+// fulfillable one prompts on a terminal and runs directly otherwise.
+func TestDecideLocalAction(t *testing.T) {
+	cases := []struct {
+		interactive  bool
+		unconfigured int
+		want         localAction
+	}{
+		{interactive: true, unconfigured: 0, want: localPrompt},
+		{interactive: false, unconfigured: 0, want: localRun},
+		{interactive: true, unconfigured: 1, want: localSkip},
+		{interactive: false, unconfigured: 1, want: localSkip},
+	}
+	for _, tc := range cases {
+		if got := decideLocalAction(tc.interactive, tc.unconfigured); got != tc.want {
+			t.Errorf("decideLocalAction(interactive=%v, unconfigured=%d) = %v, want %v", tc.interactive, tc.unconfigured, got, tc.want)
+		}
+	}
+}
