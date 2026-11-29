@@ -299,3 +299,26 @@ conditions:
 		t.Fatalf("unexpected warning for a fully configured Profile:\n%s", out.String())
 	}
 }
+
+func TestRunDevBinderFromRelativeWorkDir(t *testing.T) {
+	work := t.TempDir()
+	script := filepath.Join(work, "rc-demos", "portable-profile", "scripts", "run-dev.sh")
+	if err := os.MkdirAll(filepath.Dir(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho \"bound PROFILE=$PROFILE\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	profile := filepath.Join(t.TempDir(), "p.yaml")
+	if err := os.WriteFile(profile, []byte("kind: RuntimeConditionsProfile\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(work)
+	var out, errOut bytes.Buffer
+	if err := runDevBinder(".", profile, &out, &errOut); err != nil {
+		t.Fatalf("runDevBinder: %v (stderr %q)", err, errOut.String())
+	}
+	if !strings.Contains(out.String(), "bound PROFILE="+profile) {
+		t.Fatalf("expected the binder script to run with PROFILE set, got:\n%s", out.String())
+	}
+}

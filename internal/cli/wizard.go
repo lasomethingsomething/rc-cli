@@ -450,9 +450,13 @@ type devBinderRunner func(workDir, profilePath string, stdout, stderr io.Writer)
 // itself when it already is an rc-demos checkout), then runs the dev binder
 // script there with PROFILE set to the absolute profile path.
 func runDevBinder(workDir, profilePath string, stdout, stderr io.Writer) error {
-	demoDir := workDir
+	absWork, err := filepath.Abs(workDir)
+	if err != nil {
+		return err
+	}
+	demoDir := absWork
 	if _, err := os.Stat(filepath.Join(demoDir, "portable-profile", "scripts", "run-dev.sh")); err != nil {
-		demoDir = filepath.Join(workDir, "rc-demos")
+		demoDir = filepath.Join(absWork, "rc-demos")
 		if _, err := os.Stat(demoDir); errors.Is(err, os.ErrNotExist) {
 			fmt.Fprintf(stdout, "cloning rc-demos into %s\n", demoDir)
 			clone := exec.Command("git", "clone", "https://github.com/runtimeconditions/rc-demos.git", demoDir)
