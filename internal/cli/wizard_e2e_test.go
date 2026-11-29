@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"crypto/sha256"
+	"errors"
 	"encoding/base64"
 	"fmt"
 	"io"
@@ -129,6 +130,28 @@ func TestWizardEndToEndLocalRun(t *testing.T) {
 	}
 	if _, err := os.Stat(profileAbs); err != nil {
 		t.Fatalf("profile not written: %v", err)
+	}
+}
+
+// TestRunDevBinderPropagatesChildExitCode checks that a failing binder script
+// surfaces as the child's own exit code, not a wrapped "exit status" error.
+func TestRunDevBinderPropagatesChildExitCode(t *testing.T) {
+	work := t.TempDir()
+	script := filepath.Join(work, "rc-demos", "portable-profile", "scripts", "run-dev.sh")
+	if err := os.MkdirAll(filepath.Dir(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho binder-failed >&2\nexit 3\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	err := runDevBinder(work, "p.yaml", &out, &errOut)
+	var exit processExit
+	if !errors.As(err, &exit) || exit.code != 3 {
+		t.Fatalf("expected processExit{3}, got %v", err)
+	}
+	if !strings.Contains(errOut.String(), "binder-failed") {
+		t.Fatalf("child stderr lost, got %q", errOut.String())
 	}
 }
 

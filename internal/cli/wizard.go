@@ -472,7 +472,16 @@ func runDevBinder(workDir, profilePath string, stdout, stderr io.Writer) error {
 	cmd.Dir = demoDir
 	cmd.Env = append(os.Environ(), "PROFILE="+profilePath)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	return cmd.Run()
+	if err := cmd.Run(); err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			// Propagate the binder's own exit code without wrapping it in
+			// a generic "rc: exit status N" line; its output already said why.
+			return processExit{code: exitErr.ExitCode()}
+		}
+		return err
+	}
+	return nil
 }
 
 // printWizardNextCommands prints the concrete commands or links for one option.
