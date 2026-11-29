@@ -598,39 +598,34 @@ func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profil
 				fmt.Fprintf(stdout, "\n%s\n", palette.done.Render("Wizard complete: Profile at "+profilePath+" (generated and validated); pick a fulfillment above."))
 				return nil
 			}
-			printOption(*chosen)
 			if chosen.id == "local" {
+				detail := chosen.detail + warning
+				fmt.Fprintf(stdout, "  %s %s %s\n", palette.label.Render("-"), palette.name.Render(chosen.id+":"), palette.detail.Render(detail))
 				command, err := buildDevBinderCommand(dir, profilePath)
 				if err != nil {
 					return err
 				}
+				if unconfigured > 0 {
+					// Known-unfulfillable: show the command block once, then say
+					// plainly that it is not run and why. No run prompt.
+					printWizardNextCommands(stdout, chosen.id, profilePath)
+					fmt.Fprintf(stdout, "  %s\n", palette.detail.Render(fmt.Sprintf("not running it: %d condition(s) declare no configuration, which the dev binder rejects (rc-demos#14); add a configuration block (e.g. configuration.env) to those conditions first", unconfigured)))
+					fmt.Fprintf(stdout, "\n%s\n", palette.done.Render("Wizard complete: Profile at "+profilePath+" (generated and validated); local fulfillment skipped (rc-demos#14)."))
+					return nil
+				}
 				if isTerminal(cmd) {
-					// The command appears ready in the prompt: enter runs it
-					// as-is, editing changes it, esc skips.
-					title := "Run this command? (enter runs it, esc skips)"
-					if unconfigured > 0 {
-						title = fmt.Sprintf("Not auto-run: %d condition(s) declare no configuration, which the dev binder rejects (rc-demos#14); enter runs as-is anyway, esc skips", unconfigured)
-					}
-					edited, err := runWizardCommandPrompt(cmd, title, command)
+					// The command appears ready in the prompt and only there:
+					// enter runs it as-is, editing changes it, esc skips.
+					edited, err := runWizardCommandPrompt(cmd, "Run this command? (enter runs it, esc skips)", command)
 					if errors.Is(err, ErrWizardCancelled) {
 						fmt.Fprintf(stdout, "  %s\n", palette.detail.Render("skipped (esc)."))
-						fmt.Fprintf(stdout, "\n%s\n", palette.done.Render("Wizard complete: Profile at "+profilePath+" (generated and validated); local fulfillment skipped (rc-demos#14)."))
+						fmt.Fprintf(stdout, "\n%s\n", palette.done.Render("Wizard complete: Profile at "+profilePath+" (generated and validated); local fulfillment skipped by esc."))
 						return nil
 					}
 					if err != nil {
 						return err
 					}
 					command = edited
-					if err := runner(command, stdout, cmd.ErrOrStderr()); err != nil {
-						return err
-					}
-					fmt.Fprintf(stdout, "\n%s\n", palette.done.Render("Wizard complete: your Profile at "+profilePath+" was generated, validated, and bound locally."))
-					return nil
-				}
-				if unconfigured > 0 {
-					fmt.Fprintf(stdout, "  %s\n", palette.detail.Render(fmt.Sprintf("not running it: %d condition(s) declare no configuration, which the dev binder rejects (rc-demos#14); add a configuration block (e.g. configuration.env) to those conditions first", unconfigured)))
-					fmt.Fprintf(stdout, "\n%s\n", palette.done.Render("Wizard complete: Profile at "+profilePath+" (generated and validated); local fulfillment skipped (rc-demos#14)."))
-					return nil
 				}
 				if err := runner(command, stdout, cmd.ErrOrStderr()); err != nil {
 					return err
@@ -638,6 +633,7 @@ func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profil
 				fmt.Fprintf(stdout, "\n%s\n", palette.done.Render("Wizard complete: your Profile at "+profilePath+" was generated, validated, and bound locally."))
 				return nil
 			}
+			printOption(*chosen)
 			fmt.Fprintf(stdout, "\n%s\n", palette.done.Render("Wizard complete: your Profile at "+profilePath+" is generated and validated; run the commands above to fulfill it."))
 			return nil
 		},
