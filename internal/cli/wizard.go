@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/huh"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/runtimeconditions/go-rc-profiler/extractor"
@@ -24,6 +25,42 @@ var ErrWizardCancelled = errors.New("wizard cancelled")
 // errNotInteractive means stdin is not a terminal, so no huh form can run.
 var errNotInteractive = errors.New("not interactive")
 
+// wizardCancelBinding aborts the form with esc or ctrl+c and is appended to the
+// form footer so the cancel option is visible at the bottom of every prompt.
+var wizardCancelBinding = key.NewBinding(key.WithKeys("esc", "ctrl+c"), key.WithHelp("esc", "cancel"))
+
+// wizardKeyMap is the default huh keymap with esc added to the quit binding.
+func wizardKeyMap() *huh.KeyMap {
+	km := huh.NewDefaultKeyMap()
+	km.Quit = wizardCancelBinding
+	return km
+}
+
+// selectWithFooter wraps a huh select so the footer help also lists the cancel key.
+type selectWithFooter[T comparable] struct {
+	*huh.Select[T]
+}
+
+func (s selectWithFooter[T]) KeyBinds() []key.Binding {
+	return append(s.Select.KeyBinds(), wizardCancelBinding)
+}
+
+// inputWithFooter wraps a huh input so the footer help also lists the cancel key.
+type inputWithFooter struct {
+	*huh.Input
+}
+
+func (i inputWithFooter) KeyBinds() []key.Binding {
+	return append(i.Input.KeyBinds(), wizardCancelBinding)
+}
+
+// runWizardForm runs one huh form on a terminal, with a blank line before it so
+// it does not crowd the stage listing above.
+func runWizardForm(cmd *cobra.Command, field huh.Field) error {
+	fmt.Fprintln(cmd.OutOrStdout())
+	return huh.NewForm(huh.NewGroup(field)).WithKeyMap(wizardKeyMap()).Run()
+}
+
 // runWizardSelect shows a huh select when stdin is a terminal and returns the
 // chosen id. It returns errNotInteractive otherwise, and ErrWizardCancelled
 // when the user aborts with Esc.
@@ -38,7 +75,7 @@ func runWizardSelect(cmd *cobra.Command, title string, options []huh.Option[stri
 		Title(title).
 		Options(options...).
 		Value(&chosen)
-	if err := huh.NewForm(huh.NewGroup(picker)).Run(); err != nil {
+	if err := runWizardForm(cmd, selectWithFooter[string]{picker}); err != nil {
 		if errors.Is(err, huh.ErrUserAborted) {
 			return "", ErrWizardCancelled
 		}
@@ -61,7 +98,7 @@ func runWizardInput(cmd *cobra.Command, title, placeholder string) (string, erro
 		Title(title).
 		Placeholder(placeholder).
 		Value(&value)
-	if err := huh.NewForm(huh.NewGroup(input)).Run(); err != nil {
+	if err := runWizardForm(cmd, inputWithFooter{input}); err != nil {
 		if errors.Is(err, huh.ErrUserAborted) {
 			return "", ErrWizardCancelled
 		}
@@ -100,8 +137,8 @@ func newWizardPalette(w io.Writer) wizardPalette {
 	r := lipgloss.NewRenderer(w)
 	return wizardPalette{
 		title:  lipgloss.NewStyle().Renderer(r).Bold(true),
-		label:  lipgloss.NewStyle().Renderer(r).Foreground(lipgloss.Color("240")),
-		name:   lipgloss.NewStyle().Renderer(r).Bold(true).Foreground(lipgloss.Color("12")),
+		label:  lipgloss.NewStyle().Renderer(r).Foreground(lipgloss.Color("250")),
+		name:   lipgloss.NewStyle().Renderer(r).Bold(true),
 		detail: lipgloss.NewStyle().Renderer(r).Foreground(lipgloss.Color("245")),
 		done:   lipgloss.NewStyle().Renderer(r).Foreground(lipgloss.Color("10")),
 	}
