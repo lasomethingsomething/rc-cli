@@ -222,8 +222,8 @@ func testGoProject(t *testing.T) string {
 
 func TestWizardGoRequiresModuleRoot(t *testing.T) {
 	code, _, errOut := invoke(t, "wizard", "--language", "go", "--dir", t.TempDir())
-	if code != 2 || !strings.Contains(errOut, "go.mod") {
-		t.Fatalf("code=%d errOut=%q", code, errOut)
+	if code != 1 || !strings.Contains(errOut, "go.mod") || strings.Contains(errOut, "Usage:") {
+		t.Fatalf("expected a one-line error without usage text: code=%d errOut=%q", code, errOut)
 	}
 }
 
