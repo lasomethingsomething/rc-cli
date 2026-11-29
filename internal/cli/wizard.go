@@ -258,8 +258,9 @@ func runWizardExtension(cmd *cobra.Command, dir, namespace, name, version string
 	}
 	fmt.Fprintln(stdout, palette.done.Render("Stage 2 done"))
 	fmt.Fprintf(stdout, "\n%s\n", palette.name.Render("Stage 3 (next steps):"))
-	fmt.Fprintf(stdout, "  - in a clone of runtimeconditions/extensions, place it at catalog/%s/%s and run: rc extension validate catalog/%s/%s\n", namespace, name, namespace, name)
-	fmt.Fprintf(stdout, "  - edit %s, then open a PR\n", filepath.Join(target, "releases", version, validate.DefinitionFile))
+	fmt.Fprintf(stdout, "  %s in a clone of runtimeconditions/extensions, place it at catalog/%s/%s and run: rc extension validate catalog/%s/%s\n", palette.label.Render("-"), namespace, name, namespace, name)
+	fmt.Fprintf(stdout, "  %s edit %s, then open a PR\n", palette.label.Render("-"), filepath.Join(target, "releases", version, validate.DefinitionFile))
+	fmt.Fprintf(stdout, "\n%s\n", palette.done.Render("Wizard complete: extension scaffolded and validated at "+target+"; the steps above contribute it."))
 	return nil
 }
 
@@ -474,13 +475,15 @@ func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profil
 			}
 			if chosen == nil {
 				for _, o := range wizardNextSteps() {
-					fmt.Fprintf(stdout, "  - %s: %s\n", o.id, o.detail)
+					fmt.Fprintf(stdout, "  %s %s %s\n", palette.label.Render("-"), palette.name.Render(o.id+":"), palette.detail.Render(o.detail))
 				}
-				fmt.Fprintln(stdout, "rerun with --next <local|kratix|docs> to print the commands for one option")
+				fmt.Fprintf(stdout, "  %s\n", palette.detail.Render("rerun with --next <local|kratix|docs> to print the commands for one option"))
+				fmt.Fprintf(stdout, "\n%s\n", palette.done.Render("Wizard complete: Profile generated and validated at "+profilePath+"; pick a fulfillment above to continue."))
 				return nil
 			}
-			fmt.Fprintf(stdout, "  %s: %s\n", chosen.id, chosen.detail)
+			fmt.Fprintf(stdout, "  %s %s\n", palette.name.Render(chosen.id+":"), palette.detail.Render(chosen.detail))
 			printWizardNextCommands(stdout, chosen.id, profilePath)
+			fmt.Fprintf(stdout, "\n%s\n", palette.done.Render("Wizard complete: Profile generated and validated; run the commands above to fulfill it."))
 			return nil
 		},
 	}
