@@ -362,7 +362,7 @@ type wizardNext struct {
 
 func wizardNextSteps() []wizardNext {
 	return []wizardNext{
-		{"local", "Fulfill locally with the dev binder", "runs the dev binder from rc-demos against your Profile (via PROFILE=) and smoke-tests the app (portable-profile)"},
+		{"local", "Fulfill locally with the dev binder", "runs the dev binder from rc-demos against your Profile (via PROFILE=); it fulfills Conditions that declare env configuration, like the request logger (portable-profile)"},
 		{"kratix", "Deploy on a KinD cluster with Kratix", "Kratix fulfills the Profile from Promises and the catalog (rc-demos kratix scripts 00-05)"},
 		{"docs", "Read the guides", "https://runtimeconditions.io plus the Documentation section of the rc-demos README"},
 	}
