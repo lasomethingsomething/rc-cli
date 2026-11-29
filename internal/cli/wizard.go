@@ -645,7 +645,7 @@ func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profil
 					// Known-unfulfillable: never offer to run it. Show the command
 					// block once, then say plainly why it is not run.
 					printWizardNextCommands(stdout, chosen.id, profilePath)
-					fmt.Fprintf(stdout, "  %s\n", palette.detail.Render(fmt.Sprintf("not running it: %d condition(s) declare no configuration, which the dev binder rejects (rc-demos#14); add a configuration block (e.g. configuration.env) to those conditions first", unconfigured)))
+					fmt.Fprintf(stdout, "  %s\n", palette.detail.Render(fmt.Sprintf("not running it: %d condition(s) declare no configuration, which the dev binder rejects (rc-demos#14); declare env configuration in the workload's declarations (e.g. env.KeyValueConfiguration, see rc-demos/apps/request-logger-http/conditions.go) and re-run: stage 2 regenerates the Profile, so editing it directly won't stick; env bindings are blocked by rc-cli#23 until extensions#83 ships", unconfigured)))
 					fmt.Fprintf(stdout, "\n%s\n", palette.done.Render("Wizard complete: Profile at "+profilePath+" (generated and validated); local fulfillment skipped (rc-demos#14)."))
 					return nil
 				case localPrompt:
