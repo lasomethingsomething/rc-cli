@@ -121,7 +121,7 @@ func TestWizardEndToEndLocalRun(t *testing.T) {
 	for _, want := range []string{
 		"Stage 2 done: Profile written to " + profileAbs,
 		"Stage 3 done",
-		"not running the dev binder",
+		"not running it",
 		"rc-demos#14",
 		"local fulfillment skipped",
 	} {

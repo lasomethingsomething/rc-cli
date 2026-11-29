@@ -371,9 +371,11 @@ func wizardNextSteps() []wizardNext {
 }
 
 // chooseWizardNext resolves the fulfillment choice from --next, or interactively
-// with a huh select on a terminal. Without a flag and without a terminal it
-// returns nil so the caller prints all options.
-func chooseWizardNext(cmd *cobra.Command, flag string) (*wizardNext, error) {
+// with a huh select on a terminal. The local option's label carries the exact
+// command with the Profile path filled in, so the prompt shows what will run.
+// Without a flag and without a terminal it returns nil so the caller prints all
+// options.
+func chooseWizardNext(cmd *cobra.Command, flag, localDetail string) (*wizardNext, error) {
 	options := wizardNextSteps()
 	if flag != "" {
 		for i := range options {
@@ -389,7 +391,11 @@ func chooseWizardNext(cmd *cobra.Command, flag string) (*wizardNext, error) {
 	}
 	huhOptions := make([]huh.Option[string], 0, len(options))
 	for _, o := range options {
-		huhOptions = append(huhOptions, huh.NewOption(o.display, o.id))
+		label := o.display
+		if o.id == "local" {
+			label += ": " + localDetail
+		}
+		huhOptions = append(huhOptions, huh.NewOption(label, o.id))
 	}
 	chosen, err := runWizardSelect(cmd, "How do you want to fulfill the Profile?", huhOptions)
 	if err != nil {
@@ -485,15 +491,9 @@ func runDevBinder(workDir, profilePath string, stdout, stderr io.Writer) error {
 }
 
 // printWizardNextCommands prints the concrete commands or links for one option.
-// profilePath must be absolute: the local option changes directory first.
-func printWizardNextCommands(stdout io.Writer, id, profilePath string) {
+// The local option runs the binder itself, so only kratix and docs print here.
+func printWizardNextCommands(stdout io.Writer, id string) {
 	switch id {
-	case "local":
-		fmt.Fprintf(stdout, "    # the dev binder script lives in rc-demos (clone once, then enter it):\n")
-		fmt.Fprintf(stdout, "    [ -d rc-demos ] || git clone https://github.com/runtimeconditions/rc-demos.git\n")
-		fmt.Fprintf(stdout, "    cd rc-demos\n")
-		fmt.Fprintf(stdout, "    # then run it against your Profile:\n")
-		fmt.Fprintf(stdout, "    PROFILE=%s portable-profile/scripts/run-dev.sh\n", profilePath)
 	case "kratix":
 		fmt.Fprintf(stdout, "  # in a clone of rc-demos, on a KinD cluster:\n")
 		fmt.Fprintf(stdout, "  kratix/scripts/00-check-prereqs.sh && kratix/scripts/01-install-kratix.sh\n")
@@ -559,7 +559,10 @@ func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profil
 			fmt.Fprintf(stdout, "\n%s\n", palette.name.Render("Stage 4 (next steps):"))
 			unconfigured := countUnconfiguredConditions(profilePath)
 			warning := localStepWarning(unconfigured)
-			chosen, err := chooseWizardNext(cmd, next)
+			// The local option shows the exact command with the Profile path
+			// filled in; choosing it runs that command, no copy-paste.
+			localDetail := fmt.Sprintf("runs PROFILE=%s portable-profile/scripts/run-dev.sh in %s (clones rc-demos if missing)", profilePath, filepath.Join(dir, "rc-demos")) + warning
+			chosen, err := chooseWizardNext(cmd, next, localDetail)
 			if err != nil {
 				return err
 			}
@@ -567,36 +570,32 @@ func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profil
 				for _, o := range wizardNextSteps() {
 					detail := o.detail
 					if o.id == "local" {
-						detail += warning
+						detail = localDetail
 					}
 					fmt.Fprintf(stdout, "  %s %s %s\n", palette.label.Render("-"), palette.name.Render(o.id+":"), palette.detail.Render(detail))
 				}
-				fmt.Fprintf(stdout, "  %s\n", palette.detail.Render("rerun with --next <local|kratix|docs> to print the commands for one option"))
-				fmt.Fprintf(stdout, "\n%s\n", palette.done.Render("Wizard complete: Profile generated and validated at "+profilePath+"; pick a fulfillment above to continue."))
+				fmt.Fprintf(stdout, "  %s\n", palette.detail.Render("rerun with --next <local|kratix|docs> to run or print one option"))
+				fmt.Fprintf(stdout, "\n%s\n", palette.done.Render("Wizard complete: Profile at "+profilePath+" (generated and validated); pick a fulfillment above to continue."))
 				return nil
 			}
 			detail := chosen.detail
 			if chosen.id == "local" {
-				detail += warning
+				detail = localDetail
 			}
 			fmt.Fprintf(stdout, "  %s %s\n", palette.name.Render(chosen.id+":"), palette.detail.Render(detail))
 			if chosen.id == "local" {
 				if unconfigured > 0 {
-					fmt.Fprintf(stdout, "  %s\n", palette.detail.Render(fmt.Sprintf("not running the dev binder: %d condition(s) declare no configuration, which it rejects (rc-demos#14); add a configuration block (e.g. configuration.env) to those conditions to fulfill locally", unconfigured)))
-					fmt.Fprintf(stdout, "  %s\n", palette.label.Render("# to run it yourself once the Profile is fulfillable:"))
-					printWizardNextCommands(stdout, chosen.id, profilePath)
+					fmt.Fprintf(stdout, "  %s\n", palette.detail.Render(fmt.Sprintf("not running it: %d condition(s) declare no configuration, which the dev binder rejects (rc-demos#14); add a configuration block (e.g. configuration.env) to those conditions first", unconfigured)))
 					fmt.Fprintf(stdout, "\n%s\n", palette.done.Render("Wizard complete: Profile at "+profilePath+" (generated and validated); local fulfillment skipped (rc-demos#14)."))
 					return nil
 				}
 				if err := runner(dir, profilePath, stdout, cmd.ErrOrStderr()); err != nil {
 					return err
 				}
-				fmt.Fprintf(stdout, "  %s\n", palette.label.Render("# the same, run by hand:"))
-				printWizardNextCommands(stdout, chosen.id, profilePath)
 				fmt.Fprintf(stdout, "\n%s\n", palette.done.Render("Wizard complete: your Profile at "+profilePath+" was generated, validated, and bound locally."))
 				return nil
 			}
-			printWizardNextCommands(stdout, chosen.id, profilePath)
+			printWizardNextCommands(stdout, chosen.id)
 			fmt.Fprintf(stdout, "\n%s\n", palette.done.Render("Wizard complete: your Profile at "+profilePath+" is generated and validated; run the commands above to fulfill it."))
 			return nil
 		},
