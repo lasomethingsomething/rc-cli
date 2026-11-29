@@ -409,8 +409,9 @@ func chooseWizardNext(cmd *cobra.Command, flag string) (*wizardNext, error) {
 func printWizardNextCommands(stdout io.Writer, id, profilePath string) {
 	switch id {
 	case "local":
-		fmt.Fprintf(stdout, "    # the dev binder script lives in rc-demos:\n")
-		fmt.Fprintf(stdout, "    git clone https://github.com/runtimeconditions/rc-demos.git && cd rc-demos\n")
+		fmt.Fprintf(stdout, "    # the dev binder script lives in rc-demos (clone once, then enter it):\n")
+		fmt.Fprintf(stdout, "    [ -d rc-demos ] || git clone https://github.com/runtimeconditions/rc-demos.git\n")
+		fmt.Fprintf(stdout, "    cd rc-demos\n")
 		fmt.Fprintf(stdout, "    # then run it against your Profile:\n")
 		fmt.Fprintf(stdout, "    PROFILE=%s portable-profile/scripts/run-dev.sh\n", profilePath)
 	case "kratix":

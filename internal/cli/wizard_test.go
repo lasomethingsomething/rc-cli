@@ -166,8 +166,13 @@ func TestWizardNextStepCommands(t *testing.T) {
 			if !strings.Contains(out.String(), tc.want) {
 				t.Fatalf("output missing %q:\n%s", tc.want, out.String())
 			}
-			if tc.next == "local" && !strings.Contains(out.String(), "PROFILE="+profilePath+" ") {
-				t.Fatalf("local step must use the absolute profile path, got:\n%s", out.String())
+			if tc.next == "local" {
+				if !strings.Contains(out.String(), "PROFILE="+profilePath+" ") {
+					t.Fatalf("local step must use the absolute profile path, got:\n%s", out.String())
+				}
+				if !strings.Contains(out.String(), "[ -d rc-demos ] || git clone") || !strings.Contains(out.String(), "\n    cd rc-demos\n") {
+					t.Fatalf("local step must be re-runnable when rc-demos already exists, got:\n%s", out.String())
+				}
 			}
 			if !strings.Contains(out.String(), "Stage 3 done") {
 				t.Fatalf("expected validate stage to complete first:\n%s", out.String())
