@@ -1,9 +1,7 @@
 # rc-cli — wizard MVP (prototype fork)
 
 This fork's `wizard-mvp` branch carries a prototype of the guided
-`rc wizard` workflow. It is not on upstream `main` yet; upstream lives at
-[runtimeconditions/rc-cli](https://github.com/runtimeconditions/rc-cli) and its
-README documents the released commands.
+`rc wizard` workflow. It is not on upstream `main` yet.
 
 ## Try it out
 
