@@ -13,6 +13,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/runtimeconditions/go-rc-profiler/extractor"
 	"github.com/spf13/cobra"
+	"go.yaml.in/yaml/v3"
 	"golang.org/x/term"
 
 	"github.com/runtimeconditions/rc-cli/internal/plugins"
@@ -404,6 +405,42 @@ func chooseWizardNext(cmd *cobra.Command, flag string) (*wizardNext, error) {
 	return nil, usageError{fmt.Errorf("unknown next step %q", chosen)}
 }
 
+// countUnconfiguredConditions returns how many Conditions in the Profile at
+// profilePath declare no configuration block. The rc-demos dev binder only
+// fulfills Conditions with env configuration (rc-demos#14), so the wizard
+// warns next to the local option when this is non-zero. Unreadable or
+// unparseable Profiles count as zero: validation already reported those.
+func countUnconfiguredConditions(profilePath string) int {
+	data, err := os.ReadFile(profilePath)
+	if err != nil {
+		return 0
+	}
+	var doc struct {
+		Conditions []struct {
+			Configuration map[string]any `yaml:"configuration"`
+		} `yaml:"conditions"`
+	}
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return 0
+	}
+	count := 0
+	for _, condition := range doc.Conditions {
+		if len(condition.Configuration) == 0 {
+			count++
+		}
+	}
+	return count
+}
+
+// localStepWarning is appended to the local next-step when the Profile has
+// Conditions the dev binder cannot fulfill.
+func localStepWarning(unconfigured int) string {
+	if unconfigured == 0 {
+		return ""
+	}
+	return fmt.Sprintf("; warning: %d condition(s) declare no configuration, which the dev binder rejects (rc-demos#14)", unconfigured)
+}
+
 // printWizardNextCommands prints the concrete commands or links for one option.
 // profilePath must be absolute: the local option changes directory first.
 func printWizardNextCommands(stdout io.Writer, id, profilePath string) {
@@ -477,19 +514,28 @@ func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profil
 			}
 			fmt.Fprintln(stdout, palette.done.Render("Stage 3 done"))
 			fmt.Fprintf(stdout, "\n%s\n", palette.name.Render("Stage 4 (next steps):"))
+			warning := localStepWarning(countUnconfiguredConditions(profilePath))
 			chosen, err := chooseWizardNext(cmd, next)
 			if err != nil {
 				return err
 			}
 			if chosen == nil {
 				for _, o := range wizardNextSteps() {
-					fmt.Fprintf(stdout, "  %s %s %s\n", palette.label.Render("-"), palette.name.Render(o.id+":"), palette.detail.Render(o.detail))
+					detail := o.detail
+					if o.id == "local" {
+						detail += warning
+					}
+					fmt.Fprintf(stdout, "  %s %s %s\n", palette.label.Render("-"), palette.name.Render(o.id+":"), palette.detail.Render(detail))
 				}
 				fmt.Fprintf(stdout, "  %s\n", palette.detail.Render("rerun with --next <local|kratix|docs> to print the commands for one option"))
 				fmt.Fprintf(stdout, "\n%s\n", palette.done.Render("Wizard complete: Profile generated and validated at "+profilePath+"; pick a fulfillment above to continue."))
 				return nil
 			}
-			fmt.Fprintf(stdout, "  %s %s\n", palette.name.Render(chosen.id+":"), palette.detail.Render(chosen.detail))
+			detail := chosen.detail
+			if chosen.id == "local" {
+				detail += warning
+			}
+			fmt.Fprintf(stdout, "  %s %s\n", palette.name.Render(chosen.id+":"), palette.detail.Render(detail))
 			printWizardNextCommands(stdout, chosen.id, profilePath)
 			fmt.Fprintf(stdout, "\n%s\n", palette.done.Render("Wizard complete: your Profile at "+profilePath+" is generated and validated; run the commands above to fulfill it."))
 			return nil

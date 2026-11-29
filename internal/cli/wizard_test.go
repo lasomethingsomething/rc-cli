@@ -226,3 +226,58 @@ func TestWizardGoRequiresModuleRoot(t *testing.T) {
 		t.Fatalf("code=%d errOut=%q", code, errOut)
 	}
 }
+
+func TestWizardLocalWarnsWhenConditionsLackConfiguration(t *testing.T) {
+	project := testGoProject(t)
+	profilePath := filepath.Join(t.TempDir(), "p.yaml")
+	api := testGoAPI()
+	api.Marshal = func(map[string]any) ([]byte, error) {
+		return []byte(`apiVersion: runtimeconditions.io/v1alpha1
+kind: RuntimeConditionsProfile
+conditions:
+  - name: cache-1
+    kind: cache
+    interface:
+      type: key_value
+  - name: api-1
+    kind: api
+    configuration:
+      env:
+        - name: API_URL
+          property: baseUrl
+`), nil
+	}
+	root, out, _ := testWizardRoot(DefaultDependencies(), api, fakeValidateAPI(nil))
+	root.SetArgs([]string{"wizard", "--language", "go", "--dir", project, "--out", profilePath})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	if !strings.Contains(out.String(), "1 condition(s) declare no configuration") || !strings.Contains(out.String(), "rc-demos#14") {
+		t.Fatalf("expected dev binder warning on the local step, got:\n%s", out.String())
+	}
+}
+
+func TestWizardLocalNoWarningWhenAllConditionsConfigured(t *testing.T) {
+	project := testGoProject(t)
+	profilePath := filepath.Join(t.TempDir(), "p.yaml")
+	api := testGoAPI()
+	api.Marshal = func(map[string]any) ([]byte, error) {
+		return []byte(`kind: RuntimeConditionsProfile
+conditions:
+  - name: api-1
+    kind: api
+    configuration:
+      env:
+        - name: API_URL
+          property: baseUrl
+`), nil
+	}
+	root, out, _ := testWizardRoot(DefaultDependencies(), api, fakeValidateAPI(nil))
+	root.SetArgs([]string{"wizard", "--language", "go", "--dir", project, "--out", profilePath})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	if strings.Contains(out.String(), "declare no configuration") {
+		t.Fatalf("unexpected warning for a fully configured Profile:\n%s", out.String())
+	}
+}
