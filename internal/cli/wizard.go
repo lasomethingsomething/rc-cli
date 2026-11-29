@@ -448,46 +448,67 @@ func localStepWarning(unconfigured int) string {
 	return fmt.Sprintf("; warning: %d condition(s) declare no configuration, which the dev binder rejects (rc-demos#14)", unconfigured)
 }
 
-// devBinderRunner runs the rc-demos dev binder against a Profile. It is a
-// parameter of the wizard command so tests can replace it.
-type devBinderRunner func(workDir, profilePath string, stdout, stderr io.Writer) error
+// devBinderRunner runs one shell command. It is a parameter of the wizard
+// command so tests can replace it.
+type devBinderRunner func(command string, stdout, stderr io.Writer) error
 
-// runDevBinder clones rc-demos into workDir when needed (or reuses workDir
-// itself when it already is an rc-demos checkout), then runs the dev binder
-// script there with PROFILE set to the absolute profile path.
-func runDevBinder(workDir, profilePath string, stdout, stderr io.Writer) error {
+// buildDevBinderCommand returns the exact shell command that fulfills a
+// Profile locally: clone rc-demos if missing, enter it, run the dev binder
+// with PROFILE set to the absolute profile path. workDir is resolved to an
+// absolute path first so the command works from any cwd.
+func buildDevBinderCommand(workDir, profilePath string) (string, error) {
 	absWork, err := filepath.Abs(workDir)
 	if err != nil {
-		return err
+		return "", err
+	}
+	profileAbs, err := filepath.Abs(profilePath)
+	if err != nil {
+		return "", err
 	}
 	demoDir := absWork
 	if _, err := os.Stat(filepath.Join(demoDir, "portable-profile", "scripts", "run-dev.sh")); err != nil {
 		demoDir = filepath.Join(absWork, "rc-demos")
-		if _, err := os.Stat(demoDir); errors.Is(err, os.ErrNotExist) {
-			fmt.Fprintf(stdout, "cloning rc-demos into %s\n", demoDir)
-			clone := exec.Command("git", "clone", "https://github.com/runtimeconditions/rc-demos.git", demoDir)
-			clone.Stdout, clone.Stderr = stdout, stderr
-			if err := clone.Run(); err != nil {
-				return err
-			}
-		}
 	}
-	script := filepath.Join(demoDir, "portable-profile", "scripts", "run-dev.sh")
-	fmt.Fprintf(stdout, "running %s with PROFILE=%s\n", script, profilePath)
-	cmd := exec.Command("sh", script)
-	cmd.Dir = demoDir
-	cmd.Env = append(os.Environ(), "PROFILE="+profilePath)
+	return fmt.Sprintf("[ -d %s ] || git clone https://github.com/runtimeconditions/rc-demos.git %s; cd %s; PROFILE=%s portable-profile/scripts/run-dev.sh",
+		demoDir, demoDir, demoDir, profileAbs), nil
+}
+
+// runDevBinderCommand runs one shell command, propagating a child's nonzero
+// exit code without wrapping it in a generic "rc: exit status N" line.
+func runDevBinderCommand(command string, stdout, stderr io.Writer) error {
+	fmt.Fprintf(stdout, "running: %s\n", command)
+	cmd := exec.Command("sh", "-c", command)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	if err := cmd.Run(); err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
-			// Propagate the binder's own exit code without wrapping it in
-			// a generic "rc: exit status N" line; its output already said why.
 			return processExit{code: exitErr.ExitCode()}
 		}
 		return err
 	}
 	return nil
+}
+
+// runWizardCommandPrompt shows a huh text input pre-filled with command so the
+// user can press enter to run it as-is or edit it first. On a non-terminal it
+// returns command unchanged.
+func runWizardCommandPrompt(cmd *cobra.Command, command string) (string, error) {
+	in := cmd.InOrStdin()
+	f, ok := in.(*os.File)
+	if !ok || !term.IsTerminal(int(f.Fd())) {
+		return command, nil
+	}
+	value := command
+	input := huh.NewInput().
+		Title("Run this command? (enter runs it, esc cancels)").
+		Value(&value)
+	if err := runWizardForm(cmd, inputWithFooter{input}); err != nil {
+		if errors.Is(err, huh.ErrUserAborted) {
+			return "", ErrWizardCancelled
+		}
+		return "", err
+	}
+	return strings.TrimSpace(value), nil
 }
 
 // printWizardNextCommands prints the concrete commands or links for one option.
@@ -589,7 +610,15 @@ func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profil
 					fmt.Fprintf(stdout, "\n%s\n", palette.done.Render("Wizard complete: Profile at "+profilePath+" (generated and validated); local fulfillment skipped (rc-demos#14)."))
 					return nil
 				}
-				if err := runner(dir, profilePath, stdout, cmd.ErrOrStderr()); err != nil {
+				command, err := buildDevBinderCommand(dir, profilePath)
+				if err != nil {
+					return err
+				}
+				command, err = runWizardCommandPrompt(cmd, command)
+				if err != nil {
+					return err
+				}
+				if err := runner(command, stdout, cmd.ErrOrStderr()); err != nil {
 					return err
 				}
 				fmt.Fprintf(stdout, "\n%s\n", palette.done.Render("Wizard complete: your Profile at "+profilePath+" was generated, validated, and bound locally."))

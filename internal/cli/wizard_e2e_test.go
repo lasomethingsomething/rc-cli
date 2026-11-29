@@ -148,8 +148,12 @@ func TestRunDevBinderPropagatesChildExitCode(t *testing.T) {
 	if err := os.WriteFile(script, []byte("#!/bin/sh\necho binder-failed >&2\nexit 3\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	command, err := buildDevBinderCommand(work, "p.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
 	var out, errOut bytes.Buffer
-	err := runDevBinder(work, "p.yaml", &out, &errOut)
+	err = runDevBinderCommand(command, &out, &errOut)
 	var exit processExit
 	if !errors.As(err, &exit) || exit.code != 3 {
 		t.Fatalf("expected processExit{3}, got %v", err)

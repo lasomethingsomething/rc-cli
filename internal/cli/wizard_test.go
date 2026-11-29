@@ -41,7 +41,7 @@ func TestWizardUnknownLanguage(t *testing.T) {
 // testWizardRoot builds the root command with the wizard wired to fake
 // dependencies, the same way testGoRoot swaps in a fake Go profiler API.
 func testWizardRoot(deps Dependencies, api goProfilerAPI, validateAPI profileValidateAPI) (*cobra.Command, *bytes.Buffer, *bytes.Buffer) {
-	return testWizardRootWithRunner(deps, api, validateAPI, func(string, string, io.Writer, io.Writer) error { return nil })
+	return testWizardRootWithRunner(deps, api, validateAPI, func(string, io.Writer, io.Writer) error { return nil })
 }
 
 func testWizardRootWithRunner(deps Dependencies, api goProfilerAPI, validateAPI profileValidateAPI, runner devBinderRunner) (*cobra.Command, *bytes.Buffer, *bytes.Buffer) {
@@ -180,10 +180,10 @@ func TestWizardNextStepCommands(t *testing.T) {
 func TestWizardNextLocalRunsTheDevBinder(t *testing.T) {
 	project := testGoProject(t)
 	profilePath := filepath.Join(t.TempDir(), "p.yaml")
-	var gotDir, gotProfile string
-	runner := func(workDir, profile string, stdout, _ io.Writer) error {
-		gotDir, gotProfile = workDir, profile
-		fmt.Fprintf(stdout, "running dev binder with PROFILE=%s\n", profile)
+	var gotCommand string
+	runner := func(command string, stdout, _ io.Writer) error {
+		gotCommand = command
+		fmt.Fprintf(stdout, "running: %s\n", command)
 		return nil
 	}
 	root, out, _ := testWizardRootWithRunner(DefaultDependencies(), testGoAPI(), fakeValidateAPI(nil), runner)
@@ -191,11 +191,11 @@ func TestWizardNextLocalRunsTheDevBinder(t *testing.T) {
 	if err := root.Execute(); err != nil {
 		t.Fatalf("execute: %v", err)
 	}
-	if gotProfile != profilePath || gotDir != project {
-		t.Fatalf("dev binder runner got dir=%q profile=%q, want dir=%q profile=%q", gotDir, gotProfile, project, profilePath)
+	if !strings.Contains(gotCommand, "PROFILE="+profilePath) || !strings.Contains(gotCommand, "rc-demos") || !strings.Contains(gotCommand, "run-dev.sh") {
+		t.Fatalf("runner got command %q, want it to contain the absolute PROFILE path and the binder script", gotCommand)
 	}
-	if !strings.Contains(out.String(), "PROFILE="+profilePath) || !strings.Contains(out.String(), "bound locally") {
-		t.Fatalf("expected the local step to run the binder with the absolute profile path, got:\n%s", out.String())
+	if !strings.Contains(out.String(), "bound locally") {
+		t.Fatalf("expected completion line, got:\n%s", out.String())
 	}
 }
 
@@ -314,9 +314,13 @@ func TestRunDevBinderFromRelativeWorkDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(work)
+	command, err := buildDevBinderCommand(".", profile)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var out, errOut bytes.Buffer
-	if err := runDevBinder(".", profile, &out, &errOut); err != nil {
-		t.Fatalf("runDevBinder: %v (stderr %q)", err, errOut.String())
+	if err := runDevBinderCommand(command, &out, &errOut); err != nil {
+		t.Fatalf("runDevBinderCommand: %v (stderr %q)", err, errOut.String())
 	}
 	if !strings.Contains(out.String(), "bound PROFILE="+profile) {
 		t.Fatalf("expected the binder script to run with PROFILE set, got:\n%s", out.String())
@@ -331,7 +335,7 @@ func TestWizardNextLocalSkipsBinderWhenUnfulfillable(t *testing.T) {
 		return []byte("kind: RuntimeConditionsProfile\nconditions:\n  - name: cache-1\n    kind: cache\n"), nil
 	}
 	runnerCalled := false
-	runner := func(string, string, io.Writer, io.Writer) error {
+	runner := func(string, io.Writer, io.Writer) error {
 		runnerCalled = true
 		return nil
 	}
