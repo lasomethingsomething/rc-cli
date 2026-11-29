@@ -352,6 +352,87 @@ func TestWizardNextLocalSkipsBinderWhenUnfulfillable(t *testing.T) {
 	}
 }
 
+// TestRepairProfileForDevBinder covers the in-place repair the wizard does
+// before running the dev binder: unconfigured Conditions with a known
+// kind/interface get default env configuration plus the env-configuration
+// extension; unknown shapes are left alone; already-repaired Profiles are
+// untouched.
+func TestRepairProfileForDevBinder(t *testing.T) {
+	dir := t.TempDir()
+	profile := filepath.Join(dir, "profile.yaml")
+	original := `apiVersion: runtimeconditions.io/v1alpha1
+kind: RuntimeConditionsProfile
+extensions:
+  - https://runtimeconditions.io/extensions/rc/common-integrations:v1alpha2
+conditions:
+  - kind: cache
+    interface:
+      engine: redis
+      type: key_value
+  - kind: mystery
+    interface:
+      type: exotic
+`
+	if err := os.WriteFile(profile, []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	repaired, err := repairProfileForDevBinder(profile)
+	if err != nil || repaired != 1 {
+		t.Fatalf("repair = %d, %v; want 1, nil", repaired, err)
+	}
+	data, err := os.ReadFile(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"configuration:", "REDIS_URL", "env-configuration:v1alpha2", "mystery"} {
+		if !strings.Contains(string(data), want) {
+			t.Fatalf("repaired profile missing %q:\n%s", want, data)
+		}
+	}
+	if again, err := repairProfileForDevBinder(profile); err != nil || again != 0 {
+		t.Fatalf("second repair = %d, %v; want 0, nil (idempotent)", again, err)
+	}
+}
+
+// TestWizardNextLocalRepairsThenRunsBinder locks the new stage-4 behavior:
+// choosing local with unconfigured but repairable Conditions repairs the
+// generated Profile, re-validates, and runs the binder instead of skipping.
+func TestWizardNextLocalRepairsThenRunsBinder(t *testing.T) {
+	project := testGoProject(t)
+	profilePath := filepath.Join(t.TempDir(), "p.yaml")
+	catalog := t.TempDir() // local catalog: keeps re-validation hermetic
+	api := testGoAPI()
+	api.Marshal = func(map[string]any) ([]byte, error) {
+		return []byte("kind: RuntimeConditionsProfile\nconditions:\n  - name: cache-1\n    kind: cache\n    interface:\n      engine: redis\n      type: key_value\n"), nil
+	}
+	runnerCalled := false
+	runner := func(string, io.Writer, io.Writer) error {
+		runnerCalled = true
+		return nil
+	}
+	root, out, _ := testWizardRootWithRunner(DefaultDependencies(), api, fakeValidateAPI(nil), runner)
+	root.SetArgs([]string{"wizard", "--language", "go", "--dir", project, "--out", profilePath, "--next", "local", "--catalog", catalog})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	if !runnerCalled {
+		t.Fatalf("binder should run after the Profile is repaired:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "added default env configuration to 1 condition(s)") {
+		t.Fatalf("expected the repair to be reported, got:\n%s", out.String())
+	}
+	if strings.Contains(out.String(), "not running it") {
+		t.Fatalf("repaired Profile must not be skipped:\n%s", out.String())
+	}
+	data, err := os.ReadFile(profilePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "configuration:") || !strings.Contains(string(data), "env-configuration:v1alpha2") {
+		t.Fatalf("generated Profile should be repaired in place:\n%s", data)
+	}
+}
+
 // TestDecideLocalAction locks the stage-4 local behavior matrix: an
 // unfulfillable Profile is always skipped (never prompted, never run), a
 // fulfillable one prompts on a terminal and runs directly otherwise.

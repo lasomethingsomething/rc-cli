@@ -446,6 +446,92 @@ func localStepWarning(unconfigured int) string {
 	return fmt.Sprintf("; warning: %d condition(s) declare no configuration, which the dev binder rejects (rc-demos#14)", unconfigured)
 }
 
+// envConfigurationExtensionID is the extension that defines the env
+// configuration field the rc-demos dev binder fulfills (rc-demos#14).
+const envConfigurationExtensionID = "https://runtimeconditions.io/extensions/rc/env-configuration:v1alpha2"
+
+// defaultEnvConfiguration returns the env configuration the dev binder needs
+// for a Condition of the given kind and interface type, or nil when there is
+// no sensible default. The shapes mirror the canonical request-logger-http
+// Profile in rc-demos/artifacts and the env-configuration extension schema.
+func defaultEnvConfiguration(kind, interfaceType string) map[string]any {
+	switch {
+	case kind == "cache" && interfaceType == "key_value":
+		return map[string]any{
+			"alternatives": []any{
+				map[string]any{"env": []any{map[string]any{"name": "REDIS_URL", "property": "url"}}},
+				map[string]any{"env": []any{
+					map[string]any{"name": "REDIS_HOST", "property": "hostname"},
+					map[string]any{"name": "REDIS_PORT", "property": "port"},
+				}},
+			},
+		}
+	case kind == "api" && interfaceType == "http":
+		return map[string]any{
+			"env": []any{map[string]any{"name": strings.ToUpper(kind) + "_URL", "property": "baseUrl"}},
+		}
+	}
+	return nil
+}
+
+// repairProfileForDevBinder adds default env configuration to every Condition
+// that declares none, so the rc-demos dev binder can fulfill the Profile
+// (rc-demos#14), and adds the env-configuration extension the configuration
+// field needs. It rewrites the generated Profile in place — stage 2
+// regenerates it on the next run, so a hand edit would not stick anyway.
+// Returns how many Conditions were repaired.
+func repairProfileForDevBinder(profilePath string) (int, error) {
+	data, err := os.ReadFile(profilePath)
+	if err != nil {
+		return 0, err
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return 0, err
+	}
+	repaired := 0
+	conditions, _ := doc["conditions"].([]any)
+	for _, c := range conditions {
+		cond, ok := c.(map[string]any)
+		if !ok {
+			continue
+		}
+		if existing, ok := cond["configuration"].(map[string]any); ok && len(existing) > 0 {
+			continue
+		}
+		kind, _ := cond["kind"].(string)
+		iface, _ := cond["interface"].(map[string]any)
+		ifaceType, _ := iface["type"].(string)
+		def := defaultEnvConfiguration(kind, ifaceType)
+		if def == nil {
+			continue
+		}
+		cond["configuration"] = def
+		repaired++
+	}
+	if repaired == 0 {
+		return 0, nil
+	}
+	extensions, _ := doc["extensions"].([]any)
+	hasEnv := false
+	for _, e := range extensions {
+		if s, ok := e.(string); ok && s == envConfigurationExtensionID {
+			hasEnv = true
+		}
+	}
+	if !hasEnv {
+		doc["extensions"] = append(extensions, envConfigurationExtensionID)
+	}
+	out, err := yaml.Marshal(doc)
+	if err != nil {
+		return 0, err
+	}
+	if err := os.WriteFile(profilePath, out, 0o644); err != nil {
+		return 0, err
+	}
+	return repaired, nil
+}
+
 // localAction is what stage 4 does for the local option.
 type localAction int
 
@@ -634,6 +720,20 @@ func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profil
 				return nil
 			}
 			if chosen.id == "local" {
+				if unconfigured > 0 {
+					// The dev binder only fulfills env-configured Conditions
+					// (rc-demos#14). Repair the generated Profile in place —
+					// stage 2 regenerates it, so a hand edit would not stick —
+					// then re-validate and recount before deciding whether to run.
+					if repaired, rerr := repairProfileForDevBinder(profilePath); rerr == nil && repaired > 0 {
+						fmt.Fprintf(stdout, "  %s\n", palette.detail.Render(fmt.Sprintf("added default env configuration to %d condition(s) plus the env-configuration extension; re-validating", repaired)))
+						if verr := validateProfileFile(cmd.Context(), validateAPI, out, catalogs, cmd.InOrStdin(), cmd.ErrOrStderr()); verr != nil {
+							return verr
+						}
+						unconfigured = countUnconfiguredConditions(profilePath)
+						warning = localStepWarning(unconfigured)
+					}
+				}
 				detail := chosen.detail + warning
 				fmt.Fprintf(stdout, "  %s %s %s\n", palette.label.Render("-"), palette.name.Render(chosen.id+":"), palette.detail.Render(detail))
 				command, err := buildDevBinderCommand(dir, profilePath)

@@ -121,22 +121,22 @@ func TestWizardEndToEndLocalRun(t *testing.T) {
 	for _, want := range []string{
 		"Stage 2 done: Profile written to " + profileAbs,
 		"Stage 3 done",
-		"not running it",
-		"rc-demos#14",
-		"local fulfillment skipped",
-		"[ -d rc-demos ] || git clone https://github.com/runtimeconditions/rc-demos.git",
-		"cd rc-demos",
-		"PROFILE=" + profileAbs + " portable-profile/scripts/run-dev.sh",
+		"added default env configuration to 1 condition(s)",
+		"bound PROFILE=" + profileAbs,
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("output missing %q:\n%s", want, got)
 		}
 	}
-	if strings.Contains(got, "bound PROFILE=") {
-		t.Fatalf("binder must not run for an unfulfillable Profile:\n%s", got)
+	if strings.Contains(got, "not running it") {
+		t.Fatalf("a repairable Profile must not be skipped:\n%s", got)
 	}
-	if _, err := os.Stat(profileAbs); err != nil {
+	data, err := os.ReadFile(profileAbs)
+	if err != nil {
 		t.Fatalf("profile not written: %v", err)
+	}
+	if !strings.Contains(string(data), "configuration:") || !strings.Contains(string(data), "env-configuration:v1alpha2") {
+		t.Fatalf("generated Profile should be repaired in place:\n%s", data)
 	}
 }
 
