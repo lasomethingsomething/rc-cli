@@ -57,10 +57,14 @@ func (i inputWithFooter) KeyBinds() []key.Binding {
 }
 
 // runWizardForm runs one huh form on a terminal, with a blank line before it so
-// it does not crowd the stage listing above.
-func runWizardForm(cmd *cobra.Command, field huh.Field) error {
+// it does not crowd the stage listing above. A nil theme uses huh's default.
+func runWizardForm(cmd *cobra.Command, field huh.Field, theme *huh.Theme) error {
 	fmt.Fprintln(cmd.OutOrStdout())
-	return huh.NewForm(huh.NewGroup(field)).WithKeyMap(wizardKeyMap()).Run()
+	form := huh.NewForm(huh.NewGroup(field)).WithKeyMap(wizardKeyMap())
+	if theme != nil {
+		form = form.WithTheme(theme)
+	}
+	return form.Run()
 }
 
 // runWizardSelect shows a huh select when stdin is a terminal and returns the
@@ -77,7 +81,7 @@ func runWizardSelect(cmd *cobra.Command, title string, options []huh.Option[stri
 		Title(title).
 		Options(options...).
 		Value(&chosen)
-	if err := runWizardForm(cmd, selectWithFooter[string]{picker}); err != nil {
+	if err := runWizardForm(cmd, selectWithFooter[string]{picker}, nil); err != nil {
 		if errors.Is(err, huh.ErrUserAborted) {
 			return "", ErrWizardCancelled
 		}
@@ -100,7 +104,7 @@ func runWizardInput(cmd *cobra.Command, title, placeholder string) (string, erro
 		Title(title).
 		Placeholder(placeholder).
 		Value(&value)
-	if err := runWizardForm(cmd, inputWithFooter{input}); err != nil {
+	if err := runWizardForm(cmd, inputWithFooter{input}, nil); err != nil {
 		if errors.Is(err, huh.ErrUserAborted) {
 			return "", ErrWizardCancelled
 		}
@@ -490,13 +494,19 @@ func isTerminal(cmd *cobra.Command) bool {
 }
 
 // runWizardCommandPrompt shows a huh text input pre-filled with command so the
-// user can press enter to run it as-is or edit it first.
+// user can press enter to run it as-is or edit it first. The pre-filled command
+// renders dimmed, like a default, so it reads as "just hit enter".
 func runWizardCommandPrompt(cmd *cobra.Command, title, command string) (string, error) {
 	value := command
 	input := huh.NewInput().
 		Title(title).
 		Value(&value)
-	if err := runWizardForm(cmd, inputWithFooter{input}); err != nil {
+	theme := huh.ThemeCharm()
+	dim := lipgloss.AdaptiveColor{Light: "248", Dark: "238"}
+	theme.Focused.TextInput.Text = theme.Focused.TextInput.Text.Foreground(dim)
+	theme.Focused.TextInput.Placeholder = theme.Focused.TextInput.Placeholder.Foreground(dim)
+	theme.Blurred.TextInput.Text = theme.Blurred.TextInput.Text.Foreground(dim)
+	if err := runWizardForm(cmd, inputWithFooter{input}, theme); err != nil {
 		if errors.Is(err, huh.ErrUserAborted) {
 			return "", ErrWizardCancelled
 		}
