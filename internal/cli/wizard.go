@@ -14,6 +14,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/runtimeconditions/rc-cli/internal/plugins"
+	"github.com/runtimeconditions/rc-cli/internal/validate"
 )
 
 // ErrWizardCancelled signals the user aborted an interactive wizard step.
@@ -45,6 +46,45 @@ func runWizardSelect(cmd *cobra.Command, title string, options []huh.Option[stri
 	return chosen, nil
 }
 
+// runWizardInput shows a huh text input when stdin is a terminal and returns the
+// entered value. It returns errNotInteractive otherwise, and ErrWizardCancelled
+// when the user aborts with Esc.
+func runWizardInput(cmd *cobra.Command, title, placeholder string) (string, error) {
+	in := cmd.InOrStdin()
+	f, ok := in.(*os.File)
+	if !ok || !term.IsTerminal(int(f.Fd())) {
+		return "", errNotInteractive
+	}
+	value := ""
+	input := huh.NewInput().
+		Title(title).
+		Placeholder(placeholder).
+		Value(&value)
+	if err := huh.NewForm(huh.NewGroup(input)).Run(); err != nil {
+		if errors.Is(err, huh.ErrUserAborted) {
+			return "", ErrWizardCancelled
+		}
+		return "", err
+	}
+	return strings.TrimSpace(value), nil
+}
+
+// chooseWizardInput resolves a value from a flag, prompting interactively when
+// the flag is empty and stdin is a terminal. Without either it is a usage error.
+func chooseWizardInput(cmd *cobra.Command, flag, title, placeholder string) (string, error) {
+	if flag != "" {
+		return flag, nil
+	}
+	value, err := runWizardInput(cmd, title, placeholder)
+	if err != nil {
+		if errors.Is(err, errNotInteractive) {
+			return "", usageError{fmt.Errorf("%s is required when not running interactively", title)}
+		}
+		return "", err
+	}
+	return value, nil
+}
+
 // wizardStage is one named step of the guided workflow.
 type wizardStage struct {
 	name   string
@@ -58,6 +98,98 @@ func wizardStages() []wizardStage {
 		{"validate", "validate the Profile against the spec and its extensions"},
 		{"next", "pick how to fulfill the Profile: local dev, Kratix, or docs"},
 	}
+}
+
+// extensionStages are the guided steps of the extension contributor workflow.
+func extensionStages() []wizardStage {
+	return []wizardStage{
+		{"scaffold", "scaffold a new extension definition"},
+		{"validate", "validate it against the extension specification"},
+		{"next", "contribute it: in the extensions repo it lives under catalog/, then open a PR"},
+	}
+}
+
+// wizardTask is a top-level track of the wizard.
+type wizardTask struct {
+	id      string
+	display string
+	detail  string
+}
+
+func wizardTasks() []wizardTask {
+	return []wizardTask{
+		{"workload", "Profile a workload", "generate a Profile from the workload's declarations, validate it, pick a fulfillment"},
+		{"extension", "Contribute an extension", "scaffold a new extension definition and validate it"},
+	}
+}
+
+// chooseWizardTask resolves the track from --task, or interactively with a huh
+// select on a terminal. Without a flag and without a terminal it defaults to
+// the workload track so existing scripts keep working.
+func chooseWizardTask(cmd *cobra.Command, flag string) (wizardTask, error) {
+	tasks := wizardTasks()
+	if flag != "" {
+		for _, t := range tasks {
+			if t.id == flag {
+				return t, nil
+			}
+		}
+		ids := make([]string, 0, len(tasks))
+		for _, t := range tasks {
+			ids = append(ids, t.id)
+		}
+		return wizardTask{}, usageError{fmt.Errorf("unknown task %q: want one of %s", flag, strings.Join(ids, ", "))}
+	}
+	options := make([]huh.Option[string], 0, len(tasks))
+	for _, t := range tasks {
+		options = append(options, huh.NewOption(t.display, t.id))
+	}
+	chosen, err := runWizardSelect(cmd, "What do you want to do?", options)
+	if err != nil {
+		if errors.Is(err, errNotInteractive) {
+			return tasks[0], nil
+		}
+		return wizardTask{}, err
+	}
+	for _, t := range tasks {
+		if t.id == chosen {
+			return t, nil
+		}
+	}
+	return wizardTask{}, usageError{fmt.Errorf("unknown task %q", chosen)}
+}
+
+// runWizardExtension runs the extension contributor track: scaffold a new
+// extension under dir, then validate it.
+func runWizardExtension(cmd *cobra.Command, dir, namespace, name, version string) error {
+	stdout := cmd.OutOrStdout()
+	namespace, err := chooseWizardInput(cmd, namespace, "Namespace (e.g. azure, stripe, slack, rc)", "namespace")
+	if err != nil {
+		return err
+	}
+	name, err = chooseWizardInput(cmd, name, "Extension name (e.g. eventgrid, api, sqlite)", "name")
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "\nStage 1 (scaffold): scaffolding %s/%s in %s\n", namespace, name, dir)
+	target, err := scaffoldExtension(stdout, dir, namespace, name, version)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "Stage 1 done: extension scaffolded at %s\n", target)
+	fmt.Fprintf(stdout, "Stage 2 (validate): validating %s\n", target)
+	results, err := validate.ValidateExtensions([]string{target})
+	if err != nil {
+		return err
+	}
+	if err := printExtensionResults(stdout, results, "text"); err != nil {
+		return err
+	}
+	fmt.Fprintln(stdout, "Stage 2 done")
+	fmt.Fprintln(stdout, "\nStage 3 (next steps):")
+	fmt.Fprintf(stdout, "  - in a clone of runtimeconditions/extensions, place it at catalog/%s/%s and run: rc extension validate catalog/%s/%s\n", namespace, name, namespace, name)
+	fmt.Fprintf(stdout, "  - edit %s, then open a PR\n", filepath.Join(target, "releases", version, validate.DefinitionFile))
+	return nil
 }
 
 // wizardLanguage is a selectable workload language. Go is built into rc; the
@@ -219,21 +351,34 @@ func printWizardNextCommands(stdout io.Writer, id, profilePath string) {
 }
 
 func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profileValidateAPI) *cobra.Command {
-	var language, dir, out, next string
+	var task, language, dir, out, next, namespace, name, version string
 	var catalogs []string
 	cmd := &cobra.Command{
 		Use:   "wizard",
 		Short: "Guided Runtime Conditions workflow",
-		Long: "Walk the Runtime Conditions workflow as stages: choose a language, generate a Profile " +
-			"from the workload's declarations, validate it, then pick a fulfillment. Interactive when " +
-			"stdin is a terminal; otherwise all choices come from flags.",
+		Long: "Walk a Runtime Conditions workflow as stages. Two tracks: profile a workload (choose a " +
+			"language, generate a Profile from the workload's declarations, validate it, then pick a " +
+			"fulfillment) or contribute an extension (scaffold a new extension definition and validate it). " +
+			"Interactive when stdin is a terminal; otherwise all choices come from flags.",
 		Args:              usageArgs(cobra.NoArgs),
 		ValidArgsFunction: cobra.NoFileCompletions,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			stdout := cmd.OutOrStdout()
+			chosenTask, err := chooseWizardTask(cmd, task)
+			if err != nil {
+				return err
+			}
 			fmt.Fprintln(stdout, "Runtime Conditions workflow:")
-			for i, stage := range wizardStages() {
+			fmt.Fprintf(stdout, "  task: %s: %s\n", chosenTask.id, chosenTask.detail)
+			stages := wizardStages()
+			if chosenTask.id == "extension" {
+				stages = extensionStages()
+			}
+			for i, stage := range stages {
 				fmt.Fprintf(stdout, "  %d. %s: %s\n", i+1, stage.name, stage.detail)
+			}
+			if chosenTask.id == "extension" {
+				return runWizardExtension(cmd, dir, namespace, name, version)
 			}
 			lang, err := chooseWizardLanguage(cmd, language)
 			if err != nil {
@@ -271,10 +416,14 @@ func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profil
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&task, "task", "", "workflow track: workload or extension (default workload when not interactive)")
 	cmd.Flags().StringVar(&language, "language", "", "workload language: "+wizardLanguageIDs(wizardLanguages())+" (required when not interactive)")
-	cmd.Flags().StringVar(&dir, "dir", ".", "workload directory to profile")
+	cmd.Flags().StringVar(&dir, "dir", ".", "workload directory to profile, or parent directory to scaffold the extension in")
 	cmd.Flags().StringVar(&out, "out", "profile.yaml", "where to write the generated Profile")
 	cmd.Flags().StringArrayVar(&catalogs, "catalog", nil, "directory of extension definitions to validate against instead of downloading them (repeatable)")
 	cmd.Flags().StringVar(&next, "next", "", "fulfillment to show commands for: local, kratix or docs (default prints all options)")
+	cmd.Flags().StringVar(&namespace, "namespace", "", "extension namespace for the extension task (required when not interactive)")
+	cmd.Flags().StringVar(&name, "name", "", "extension name for the extension task (required when not interactive)")
+	cmd.Flags().StringVar(&version, "version", "0.1.0", "version of the first extension release to scaffold")
 	return cmd
 }
