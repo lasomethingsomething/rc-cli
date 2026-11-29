@@ -74,8 +74,8 @@ github.com/runtimeconditions/extensions/tooling/extension-bindings/normalizer v0
 github.com/runtimeconditions/extensions/tooling/extension-bindings/normalizer v0.0.0-20261111072413-dd96ddaebb0d/go.mod h1:cvsEa8JK0QyejCnMpu37euVabv3EYn29y5Z9Ep0bUQc=
 github.com/runtimeconditions/extensions/tooling/extension-bindings/orchestrator v0.0.0-20261111072413-dd96ddaebb0d h1:inJH3dFBlD6flxgy8VANdvwPOgQrFv5vsDt1MF83ook=
 github.com/runtimeconditions/extensions/tooling/extension-bindings/orchestrator v0.0.0-20261111072413-dd96ddaebb0d/go.mod h1:57G6oeRpB8qTceNnLYZmIavqukZsSwTK7P0EZMeJJxc=
-github.com/runtimeconditions/go-rc-profiler v0.8.0 h1:D8MYXh+DNBPTbqNxxi4yRsyiskuUvGsjcZd3Nm/ORSQ=
-github.com/runtimeconditions/go-rc-profiler v0.8.0/go.mod h1:zQSOr50hlFxqJL2AaF3BpgTMbOlykey9OBa17E/jWFA=
+github.com/runtimeconditions/go-rc-profiler v0.9.0 h1:H1kNplezFnP5SJ9d/uzcgBC5vP6KmAA7BXQoV+ITqng=
+github.com/runtimeconditions/go-rc-profiler v0.9.0/go.mod h1:zQSOr50hlFxqJL2AaF3BpgTMbOlykey9OBa17E/jWFA=
 github.com/russross/blackfriday/v2 v2.1.0/go.mod h1:+Rmxgy9KzJVeS9/2gXHxylqXiyQDYRxCVz55jmeOWTM=
 github.com/santhosh-tekuri/jsonschema/v6 v6.0.3 h1:1EYB5IzjZawrrnELUi78f9fPu57HuXjmddZPjrls/28=
 github.com/santhosh-tekuri/jsonschema/v6 v6.0.3/go.mod h1:JXeL+ps8p7/KNMjDQk3TCwPpBy0wYklyWTfbkIzdIFU=
