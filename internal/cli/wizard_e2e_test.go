@@ -124,6 +124,9 @@ func TestWizardEndToEndLocalRun(t *testing.T) {
 		"not running it",
 		"rc-demos#14",
 		"local fulfillment skipped",
+		"[ -d rc-demos ] || git clone https://github.com/runtimeconditions/rc-demos.git",
+		"cd rc-demos",
+		"PROFILE=" + profileAbs + " portable-profile/scripts/run-dev.sh",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("output missing %q:\n%s", want, got)
