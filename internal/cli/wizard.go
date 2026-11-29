@@ -362,7 +362,7 @@ type wizardNext struct {
 
 func wizardNextSteps() []wizardNext {
 	return []wizardNext{
-		{"local", "Fulfill locally with the dev binder", "binds the Profile to local resources and smoke-tests the app (rc-demos portable-profile)"},
+		{"local", "Fulfill locally with the dev binder", "runs the dev binder from rc-demos against your Profile (via PROFILE=) and smoke-tests the app (portable-profile)"},
 		{"kratix", "Deploy on a KinD cluster with Kratix", "Kratix fulfills the Profile from Promises and the catalog (rc-demos kratix scripts 00-05)"},
 		{"docs", "Read the guides", "https://runtimeconditions.io plus the Documentation section of the rc-demos README"},
 	}
@@ -409,8 +409,10 @@ func chooseWizardNext(cmd *cobra.Command, flag string) (*wizardNext, error) {
 func printWizardNextCommands(stdout io.Writer, id, profilePath string) {
 	switch id {
 	case "local":
-		fmt.Fprintf(stdout, "  git clone https://github.com/runtimeconditions/rc-demos.git && cd rc-demos\n")
-		fmt.Fprintf(stdout, "  PROFILE=%s portable-profile/scripts/run-dev.sh\n", profilePath)
+		fmt.Fprintf(stdout, "    # the dev binder script lives in rc-demos:\n")
+		fmt.Fprintf(stdout, "    git clone https://github.com/runtimeconditions/rc-demos.git && cd rc-demos\n")
+		fmt.Fprintf(stdout, "    # then run it against your Profile:\n")
+		fmt.Fprintf(stdout, "    PROFILE=%s portable-profile/scripts/run-dev.sh\n", profilePath)
 	case "kratix":
 		fmt.Fprintf(stdout, "  # in a clone of rc-demos, on a KinD cluster:\n")
 		fmt.Fprintf(stdout, "  kratix/scripts/00-check-prereqs.sh && kratix/scripts/01-install-kratix.sh\n")
@@ -483,7 +485,7 @@ func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profil
 			}
 			fmt.Fprintf(stdout, "  %s %s\n", palette.name.Render(chosen.id+":"), palette.detail.Render(chosen.detail))
 			printWizardNextCommands(stdout, chosen.id, profilePath)
-			fmt.Fprintf(stdout, "\n%s\n", palette.done.Render("Wizard complete: Profile generated and validated; run the commands above to fulfill it."))
+			fmt.Fprintf(stdout, "\n%s\n", palette.done.Render("Wizard complete: your Profile at "+profilePath+" is generated and validated; run the commands above to fulfill it."))
 			return nil
 		},
 	}
