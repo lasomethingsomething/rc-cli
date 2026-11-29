@@ -343,7 +343,7 @@ func TestWizardNextLocalSkipsBinderWhenUnfulfillable(t *testing.T) {
 	if runnerCalled {
 		t.Fatalf("binder must not run when the Profile has unconfigured conditions:\n%s", out.String())
 	}
-	if !strings.Contains(out.String(), "skipping the dev binder") || !strings.Contains(out.String(), "rc-demos#14") {
+	if !strings.Contains(out.String(), "not running the dev binder") || !strings.Contains(out.String(), "rc-demos#14") {
 		t.Fatalf("expected a clear skip message, got:\n%s", out.String())
 	}
 }

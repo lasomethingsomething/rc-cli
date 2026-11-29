@@ -582,13 +582,17 @@ func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profil
 			fmt.Fprintf(stdout, "  %s %s\n", palette.name.Render(chosen.id+":"), palette.detail.Render(detail))
 			if chosen.id == "local" {
 				if unconfigured > 0 {
-					fmt.Fprintf(stdout, "  %s\n", palette.detail.Render(fmt.Sprintf("skipping the dev binder: %d condition(s) declare no configuration, which it rejects (rc-demos#14); add a configuration block (e.g. configuration.env) to those conditions to fulfill locally, or choose kratix or docs", unconfigured)))
-					fmt.Fprintf(stdout, "\n%s\n", palette.done.Render("Wizard complete: Profile generated and validated at "+profilePath+"; local fulfillment skipped (rc-demos#14)."))
+					fmt.Fprintf(stdout, "  %s\n", palette.detail.Render(fmt.Sprintf("not running the dev binder: %d condition(s) declare no configuration, which it rejects (rc-demos#14); add a configuration block (e.g. configuration.env) to those conditions to fulfill locally", unconfigured)))
+					fmt.Fprintf(stdout, "  %s\n", palette.label.Render("# to run it yourself once the Profile is fulfillable:"))
+					printWizardNextCommands(stdout, chosen.id, profilePath)
+					fmt.Fprintf(stdout, "\n%s\n", palette.done.Render("Wizard complete: Profile at "+profilePath+" (generated and validated); local fulfillment skipped (rc-demos#14)."))
 					return nil
 				}
 				if err := runner(dir, profilePath, stdout, cmd.ErrOrStderr()); err != nil {
 					return err
 				}
+				fmt.Fprintf(stdout, "  %s\n", palette.label.Render("# the same, run by hand:"))
+				printWizardNextCommands(stdout, chosen.id, profilePath)
 				fmt.Fprintf(stdout, "\n%s\n", palette.done.Render("Wizard complete: your Profile at "+profilePath+" was generated, validated, and bound locally."))
 				return nil
 			}
