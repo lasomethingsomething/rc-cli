@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/huh"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/runtimeconditions/go-rc-profiler/extractor"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -83,6 +84,39 @@ func chooseWizardInput(cmd *cobra.Command, flag, title, placeholder string) (str
 		return "", err
 	}
 	return value, nil
+}
+
+// wizardPalette styles the wizard's stage listing. Styles bind to the command's
+// output, so piped output stays plain and only a terminal gets color.
+type wizardPalette struct {
+	title  lipgloss.Style
+	label  lipgloss.Style
+	name   lipgloss.Style
+	detail lipgloss.Style
+	done   lipgloss.Style
+}
+
+func newWizardPalette(w io.Writer) wizardPalette {
+	r := lipgloss.NewRenderer(w)
+	return wizardPalette{
+		title:  lipgloss.NewStyle().Renderer(r).Bold(true),
+		label:  lipgloss.NewStyle().Renderer(r).Foreground(lipgloss.Color("240")),
+		name:   lipgloss.NewStyle().Renderer(r).Bold(true).Foreground(lipgloss.Color("12")),
+		detail: lipgloss.NewStyle().Renderer(r).Foreground(lipgloss.Color("245")),
+		done:   lipgloss.NewStyle().Renderer(r).Foreground(lipgloss.Color("10")),
+	}
+}
+
+// printWizardHeader prints the workflow title, the chosen task, and its stages.
+func printWizardHeader(stdout io.Writer, p wizardPalette, task wizardTask, stages []wizardStage) {
+	fmt.Fprintln(stdout, p.title.Render("Runtime Conditions workflow:"))
+	fmt.Fprintf(stdout, "  %s %s\n", p.label.Render("task:"), p.name.Render(task.id)+p.detail.Render(": "+task.detail))
+	for i, stage := range stages {
+		fmt.Fprintf(stdout, "  %s %s %s\n",
+			p.label.Render(fmt.Sprintf("%d.", i+1)),
+			p.name.Render(stage.name+":"),
+			p.detail.Render(stage.detail))
+	}
 }
 
 // wizardStage is one named step of the guided workflow.
@@ -161,7 +195,7 @@ func chooseWizardTask(cmd *cobra.Command, flag string) (wizardTask, error) {
 
 // runWizardExtension runs the extension contributor track: scaffold a new
 // extension under dir, then validate it.
-func runWizardExtension(cmd *cobra.Command, dir, namespace, name, version string) error {
+func runWizardExtension(cmd *cobra.Command, dir, namespace, name, version string, palette wizardPalette) error {
 	stdout := cmd.OutOrStdout()
 	namespace, err := chooseWizardInput(cmd, namespace, "Namespace (e.g. azure, stripe, slack, rc)", "namespace")
 	if err != nil {
@@ -171,13 +205,13 @@ func runWizardExtension(cmd *cobra.Command, dir, namespace, name, version string
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "\nStage 1 (scaffold): scaffolding %s/%s in %s\n", namespace, name, dir)
+	fmt.Fprintf(stdout, "\n%s scaffolding %s\n", palette.name.Render("Stage 1 (scaffold):"), palette.name.Render(namespace+"/"+name)+palette.detail.Render(" in "+dir))
 	target, err := scaffoldExtension(stdout, dir, namespace, name, version)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "Stage 1 done: extension scaffolded at %s\n", target)
-	fmt.Fprintf(stdout, "Stage 2 (validate): validating %s\n", target)
+	fmt.Fprintf(stdout, "%s extension scaffolded at %s\n", palette.done.Render("Stage 1 done:"), target)
+	fmt.Fprintf(stdout, "%s validating %s\n", palette.name.Render("Stage 2 (validate):"), target)
 	results, err := validate.ValidateExtensions([]string{target})
 	if err != nil {
 		return err
@@ -185,8 +219,8 @@ func runWizardExtension(cmd *cobra.Command, dir, namespace, name, version string
 	if err := printExtensionResults(stdout, results, "text"); err != nil {
 		return err
 	}
-	fmt.Fprintln(stdout, "Stage 2 done")
-	fmt.Fprintln(stdout, "\nStage 3 (next steps):")
+	fmt.Fprintln(stdout, palette.done.Render("Stage 2 done"))
+	fmt.Fprintf(stdout, "\n%s\n", palette.name.Render("Stage 3 (next steps):"))
 	fmt.Fprintf(stdout, "  - in a clone of runtimeconditions/extensions, place it at catalog/%s/%s and run: rc extension validate catalog/%s/%s\n", namespace, name, namespace, name)
 	fmt.Fprintf(stdout, "  - edit %s, then open a PR\n", filepath.Join(target, "releases", version, validate.DefinitionFile))
 	return nil
@@ -364,21 +398,18 @@ func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profil
 		ValidArgsFunction: cobra.NoFileCompletions,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			stdout := cmd.OutOrStdout()
+			palette := newWizardPalette(stdout)
 			chosenTask, err := chooseWizardTask(cmd, task)
 			if err != nil {
 				return err
 			}
-			fmt.Fprintln(stdout, "Runtime Conditions workflow:")
-			fmt.Fprintf(stdout, "  task: %s: %s\n", chosenTask.id, chosenTask.detail)
 			stages := wizardStages()
 			if chosenTask.id == "extension" {
 				stages = extensionStages()
 			}
-			for i, stage := range stages {
-				fmt.Fprintf(stdout, "  %d. %s: %s\n", i+1, stage.name, stage.detail)
-			}
+			printWizardHeader(stdout, palette, chosenTask, stages)
 			if chosenTask.id == "extension" {
-				return runWizardExtension(cmd, dir, namespace, name, version)
+				return runWizardExtension(cmd, dir, namespace, name, version, palette)
 			}
 			lang, err := chooseWizardLanguage(cmd, language)
 			if err != nil {
@@ -388,18 +419,18 @@ func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profil
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(stdout, "\nStage 1 (language): %s\n", lang.display)
-			fmt.Fprintf(stdout, "Stage 2 (generate): profiling %s in %s\n", lang.id, dir)
+			fmt.Fprintf(stdout, "\n%s %s\n", palette.name.Render("Stage 1 (language):"), lang.display)
+			fmt.Fprintf(stdout, "%s profiling %s in %s\n", palette.name.Render("Stage 2 (generate):"), lang.id, dir)
 			if err := runWizardGenerate(cmd, deps, goAPI, lang.id, dir, out); err != nil {
 				return err
 			}
-			fmt.Fprintf(stdout, "Stage 2 done: Profile written to %s\n", profilePath)
-			fmt.Fprintf(stdout, "Stage 3 (validate): validating %s\n", profilePath)
+			fmt.Fprintf(stdout, "%s Profile written to %s\n", palette.done.Render("Stage 2 done:"), profilePath)
+			fmt.Fprintf(stdout, "%s validating %s\n", palette.name.Render("Stage 3 (validate):"), profilePath)
 			if err := validateProfileFile(cmd.Context(), validateAPI, out, catalogs, cmd.InOrStdin(), cmd.ErrOrStderr()); err != nil {
 				return err
 			}
-			fmt.Fprintln(stdout, "Stage 3 done")
-			fmt.Fprintln(stdout, "\nStage 4 (next steps):")
+			fmt.Fprintln(stdout, palette.done.Render("Stage 3 done"))
+			fmt.Fprintf(stdout, "\n%s\n", palette.name.Render("Stage 4 (next steps):"))
 			chosen, err := chooseWizardNext(cmd, next)
 			if err != nil {
 				return err
