@@ -97,7 +97,7 @@ func stubDevBinder(t *testing.T, workDir string) {
 }
 
 // TestWizardEndToEndLocalRun builds the real rc binary and drives the whole
-// workload track with it, from a relative --dir in a scratch directory: the
+// profile track with it, from a relative --dir in a scratch directory: the
 // exact shape that produced regressions when run by hand. The validate stage
 // downloads the extension definitions, so this test needs the network.
 func TestWizardEndToEndLocalRun(t *testing.T) {

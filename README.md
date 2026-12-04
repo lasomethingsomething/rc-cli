@@ -20,13 +20,13 @@ Run it from a workload directory — interactively on a terminal:
 or flag-driven:
 
 ```sh
-~/rc-wizard wizard --task workload --dir /path/to/go/workload --language go --next local
+~/rc-wizard wizard --task profile --dir /path/to/go/workload --language go --next local
 ~/rc-wizard wizard --task extension --namespace acme --name logging --dir .
 ```
 
 ## What the wizard does
 
-The wizard walks a workflow in stages. The workload track chooses a language,
+The wizard walks a workflow in stages. The profile track chooses a language,
 generates a Profile from the workload's declarations, validates it, and picks a
 fulfillment. The extension track scaffolds a new extension definition and
 validates it; the same operations are also available as `rc extension scaffold`

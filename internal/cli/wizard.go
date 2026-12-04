@@ -195,14 +195,14 @@ type wizardTask struct {
 
 func wizardTasks() []wizardTask {
 	return []wizardTask{
-		{"workload", "Profile a workload", "generate a Profile from the workload's declarations, validate it, pick a fulfillment"},
+		{"profile", "Profile a workload", "generate a Profile from the workload's declarations, validate it, pick a fulfillment"},
 		{"extension", "Contribute an extension", "scaffold a new extension definition and validate it"},
 	}
 }
 
 // chooseWizardTask resolves the track from --task, or interactively with a huh
 // select on a terminal. Without a flag and without a terminal it defaults to
-// the workload track so existing scripts keep working.
+// the profile track so existing scripts keep working.
 func chooseWizardTask(cmd *cobra.Command, flag string) (wizardTask, error) {
 	tasks := wizardTasks()
 	if flag != "" {
@@ -651,9 +651,9 @@ func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profil
 	cmd := &cobra.Command{
 		Use:   "wizard",
 		Short: "Guided Runtime Conditions workflow",
-		Long: "Walk a Runtime Conditions workflow as stages. Two tracks: profile a workload (choose a " +
+		Long: "Walk a Runtime Conditions workflow as stages. Two tracks: profile (choose a " +
 			"language, generate a Profile from the workload's declarations, validate it, then pick a " +
-			"fulfillment) or contribute an extension (scaffold a new extension definition and validate it). " +
+			"fulfillment) or extension (scaffold a new extension definition and validate it). " +
 			"Interactive when stdin is a terminal; otherwise all choices come from flags.",
 		Args:              usageArgs(cobra.NoArgs),
 		ValidArgsFunction: cobra.NoFileCompletions,
@@ -773,7 +773,7 @@ func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profil
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&task, "task", "", "workflow track: workload or extension (default workload when not interactive)")
+	cmd.Flags().StringVar(&task, "task", "", "workflow track: profile or extension (default profile when not interactive)")
 	cmd.Flags().StringVar(&language, "language", "", "workload language: "+wizardLanguageIDs(wizardLanguages())+" (required when not interactive)")
 	cmd.Flags().StringVar(&dir, "dir", ".", "workload directory to profile, or parent directory to scaffold the extension in")
 	cmd.Flags().StringVar(&out, "out", "profile.yaml", "where to write the generated Profile")
