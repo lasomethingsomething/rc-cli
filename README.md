@@ -11,7 +11,8 @@ cd rc-cli
 go run ./scripts/build.go --output ~/rc-wizard --version wizard-mvp --commit $(git rev-parse --short HEAD)
 ```
 
-Run it from a workload directory — interactively on a terminal:
+Run it interactively on a terminal — it asks for the path to the app that
+needs to be profiled (enter for the current directory):
 
 ```sh
 ~/rc-wizard wizard
@@ -26,8 +27,9 @@ or flag-driven:
 
 ## What the wizard does
 
-The wizard walks a workflow in stages. The profile track chooses a language,
-generates a Profile from the workload's declarations, validates it, and picks a
+The wizard walks a workflow in stages. The profile track asks for the path to
+the app (enter for the current directory), chooses a language, generates a
+Profile from the workload's declarations, validates it, and picks a
 fulfillment. The extension track scaffolds a new extension definition and
 validates it; the same operations are also available as `rc extension scaffold`
 and `rc extension validate`.

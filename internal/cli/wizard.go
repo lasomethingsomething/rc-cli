@@ -113,6 +113,23 @@ func runWizardInput(cmd *cobra.Command, title, placeholder string) (string, erro
 	return strings.TrimSpace(value), nil
 }
 
+// chooseWizardDir resolves the app directory to profile: --dir when it was
+// passed, otherwise a prompt on a terminal where enter accepts the current
+// directory. Non-interactive runs keep the --dir default (".").
+func chooseWizardDir(cmd *cobra.Command, flag string) (string, error) {
+	if cmd.Flags().Changed("dir") || !isTerminal(cmd) {
+		return flag, nil
+	}
+	value, err := runWizardInput(cmd, "Path to the app that needs to be profiled (enter for the current directory)", ".")
+	if err != nil {
+		return "", err
+	}
+	if value == "" {
+		return ".", nil
+	}
+	return value, nil
+}
+
 // chooseWizardInput resolves a value from a flag, prompting interactively when
 // the flag is empty and stdin is a terminal. Without either it is a usage error.
 func chooseWizardInput(cmd *cobra.Command, flag, title, placeholder string) (string, error) {
@@ -672,6 +689,10 @@ func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profil
 			if chosenTask.id == "extension" {
 				return runWizardExtension(cmd, dir, namespace, name, version, palette)
 			}
+			dir, err = chooseWizardDir(cmd, dir)
+			if err != nil {
+				return err
+			}
 			lang, err := chooseWizardLanguage(cmd, language)
 			if err != nil {
 				return err
@@ -683,7 +704,7 @@ func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profil
 			fmt.Fprintf(stdout, "\n%s %s\n", palette.name.Render("Stage 1 (language):"), lang.display)
 			if lang.id == "go" {
 				if _, err := os.Stat(filepath.Join(dir, "go.mod")); err != nil {
-					return fmt.Errorf("--dir must be the workload's Go module root (a directory containing go.mod); %q has no go.mod; run from your workload directory or pass --dir <path>", dir)
+					return fmt.Errorf("--dir must be the app's Go module root (a directory containing go.mod); %q has no go.mod; enter the app's path at the prompt or pass --dir <path>", dir)
 				}
 			}
 			fmt.Fprintf(stdout, "%s profiling %s in %s\n", palette.name.Render("Stage 2 (generate):"), lang.id, dir)
@@ -775,7 +796,7 @@ func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profil
 	}
 	cmd.Flags().StringVar(&task, "task", "", "workflow track: profile or extension (default profile when not interactive)")
 	cmd.Flags().StringVar(&language, "language", "", "workload language: "+wizardLanguageIDs(wizardLanguages())+" (required when not interactive)")
-	cmd.Flags().StringVar(&dir, "dir", ".", "workload directory to profile, or parent directory to scaffold the extension in")
+	cmd.Flags().StringVar(&dir, "dir", ".", "app directory to profile (prompted when interactive and not passed), or parent directory to scaffold the extension in")
 	cmd.Flags().StringVar(&out, "out", "profile.yaml", "where to write the generated Profile")
 	cmd.Flags().StringArrayVar(&catalogs, "catalog", nil, "directory of extension definitions to validate against instead of downloading them (repeatable)")
 	cmd.Flags().StringVar(&next, "next", "", "fulfillment to run or print: local runs the dev binder, kratix and docs print commands (default prints all options)")
