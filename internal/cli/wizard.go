@@ -255,7 +255,7 @@ func chooseWizardTask(cmd *cobra.Command, flag string) (wizardTask, error) {
 
 // runWizardExtension runs the extension contributor track: scaffold a new
 // extension under dir, then validate it.
-func runWizardExtension(cmd *cobra.Command, dir, namespace, name, version string, palette wizardPalette) error {
+func runWizardExtension(cmd *cobra.Command, dir, namespace, name, version string, interfaceTypes []string, palette wizardPalette) error {
 	stdout := cmd.OutOrStdout()
 	namespace, err := chooseWizardInput(cmd, namespace, "Namespace (e.g. azure, stripe, slack, rc)", "namespace")
 	if err != nil {
@@ -265,8 +265,12 @@ func runWizardExtension(cmd *cobra.Command, dir, namespace, name, version string
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "\n%s scaffolding %s\n", palette.name.Render("Stage 1 (scaffold):"), palette.name.Render(namespace+"/"+name)+palette.detail.Render(" in "+dir))
-	target, err := scaffoldExtension(stdout, dir, namespace, name, version)
+	interfaceTypes, err = chooseWizardInterfaceTypes(cmd, interfaceTypes)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "\n%s scaffolding %s\n", palette.name.Render("Stage 1 (scaffold):"), palette.name.Render(namespace+"/"+name)+palette.detail.Render(" (interface types: "+strings.Join(interfaceTypes, ", ")+") in "+dir))
+	target, err := scaffoldExtension(stdout, dir, namespace, name, version, interfaceTypes)
 	if err != nil {
 		return err
 	}
@@ -664,7 +668,7 @@ func printWizardNextCommands(stdout io.Writer, id, profilePath string) {
 
 func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profileValidateAPI, runner devBinderRunner) *cobra.Command {
 	var task, language, dir, out, next, namespace, name, version string
-	var catalogs []string
+	var catalogs, interfaceTypes []string
 	cmd := &cobra.Command{
 		Use:   "wizard",
 		Short: "Guided Runtime Conditions workflow",
@@ -687,7 +691,7 @@ func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profil
 			}
 			printWizardHeader(stdout, palette, chosenTask, stages)
 			if chosenTask.id == "extension" {
-				return runWizardExtension(cmd, dir, namespace, name, version, palette)
+				return runWizardExtension(cmd, dir, namespace, name, version, interfaceTypes, palette)
 			}
 			dir, err = chooseWizardDir(cmd, dir)
 			if err != nil {
@@ -803,5 +807,6 @@ func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profil
 	cmd.Flags().StringVar(&namespace, "namespace", "", "extension namespace for the extension task (required when not interactive)")
 	cmd.Flags().StringVar(&name, "name", "", "extension name for the extension task (required when not interactive)")
 	cmd.Flags().StringVar(&version, "version", "0.1.0", "version of the first extension release to scaffold")
+	cmd.Flags().StringSliceVar(&interfaceTypes, "interface-types", nil, "interface types to declare in the scaffolded extension, comma-separated (extension task only; default \"service\", at most 3)")
 	return cmd
 }

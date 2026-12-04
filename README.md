@@ -30,9 +30,11 @@ or flag-driven:
 The wizard walks a workflow in stages. The profile track asks for the path to
 the app (enter for the current directory), chooses a language, generates a
 Profile from the workload's declarations, validates it, and picks a
-fulfillment. The extension track scaffolds a new extension definition and
-validates it; the same operations are also available as `rc extension scaffold`
-and `rc extension validate`.
+fulfillment. The extension track scaffolds a new extension definition — asking
+for the interface types to declare (enter for `service`, up to three), which
+also seeds the placeholder condition and interface fields — and validates it;
+the same operations are also available as `rc extension scaffold
+--interface-types service,http` and `rc extension validate`.
 
 The `local` fulfillment clones [rc-demos](https://github.com/runtimeconditions/rc-demos)
 next to the workload when missing and runs its dev binder

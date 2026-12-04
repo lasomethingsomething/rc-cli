@@ -23,6 +23,7 @@ func TestExtensionScaffoldThenValidate(t *testing.T) {
 		"id: https://runtimeconditions.io/extensions/acme/widgets/0.1.0/runtimeconditions.extension.yaml",
 		"version: 0.1.0",
 		"- name: acme.widgets",
+		"- name: service",
 	} {
 		if !strings.Contains(string(data), want) {
 			t.Fatalf("scaffolded definition missing %q:\n%s", want, data)
@@ -44,6 +45,78 @@ func TestExtensionScaffoldThenValidate(t *testing.T) {
 	}
 	if !strings.Contains(out, "1 valid, 0 invalid (1 extensions)") {
 		t.Fatalf("expected cumulative total, got:\n%s", out)
+	}
+}
+
+func TestExtensionScaffoldCustomInterfaceTypes(t *testing.T) {
+	dir := t.TempDir()
+	code, _, errOut := invoke(t, "extension", "scaffold", "--namespace", "acme", "--name", "widgets", "--dir", dir, "--interface-types", "http,key_value")
+	if code != 0 {
+		t.Fatalf("scaffold: code=%d errOut=%q", code, errOut)
+	}
+	target := filepath.Join(dir, "acme", "widgets")
+	data, err := os.ReadFile(filepath.Join(target, "releases", "0.1.0", "runtimeconditions.extension.yaml"))
+	if err != nil {
+		t.Fatalf("read scaffolded definition: %v", err)
+	}
+	for _, want := range []string{
+		"  interfaceTypes:\n  - name: http\n    targetKind: acme.widgets\n  - name: key_value\n    targetKind: acme.widgets\n",
+		"appliesToInterfaceTypes:\n    - http",
+		"targetType: http",
+	} {
+		if !strings.Contains(string(data), want) {
+			t.Fatalf("scaffolded definition missing %q:\n%s", want, data)
+		}
+	}
+	example, err := os.ReadFile(filepath.Join(target, "examples", "example-profile.yaml"))
+	if err != nil {
+		t.Fatalf("read example profile: %v", err)
+	}
+	if !strings.Contains(string(example), "type: http") {
+		t.Fatalf("example profile should use the first interface type, got:\n%s", example)
+	}
+	code, out, errOut := invoke(t, "extension", "validate", target)
+	if code != 0 {
+		t.Fatalf("scaffolded extension should validate: code=%d out=%q errOut=%q", code, out, errOut)
+	}
+	if !strings.Contains(out, "acme/widgets@0.1.0: valid") {
+		t.Fatalf("expected valid status, got:\n%s", out)
+	}
+}
+
+func TestExtensionScaffoldInterfaceTypesRejected(t *testing.T) {
+	for _, tc := range []struct {
+		flag string
+		want string
+	}{
+		{"a,b,c,d", "at most 3 interface types"},
+		{"http,http", "duplicate interface type"},
+		{"Bad Name", "interface type"},
+	} {
+		code, _, errOut := invoke(t, "extension", "scaffold", "--namespace", "acme", "--name", "widgets", "--dir", t.TempDir(), "--interface-types", tc.flag)
+		if code != 2 || !strings.Contains(errOut, tc.want) {
+			t.Fatalf("flag %q: code=%d errOut=%q, want code 2 containing %q", tc.flag, code, errOut, tc.want)
+		}
+	}
+}
+
+func TestWizardExtensionTaskInterfaceTypes(t *testing.T) {
+	dir := t.TempDir()
+	code, out, errOut := invoke(t, "wizard", "--task", "extension", "--namespace", "acme", "--name", "widgets", "--dir", dir, "--interface-types", "api,grpc")
+	if code != 0 {
+		t.Fatalf("code=%d out=%q errOut=%q", code, out, errOut)
+	}
+	if !strings.Contains(out, "interface types: api, grpc") {
+		t.Fatalf("output missing interface types summary:\n%s", out)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "acme", "widgets", "releases", "0.1.0", "runtimeconditions.extension.yaml"))
+	if err != nil {
+		t.Fatalf("read scaffolded definition: %v", err)
+	}
+	for _, want := range []string{"- name: api\n    targetKind: acme.widgets", "- name: grpc\n    targetKind: acme.widgets", "targetType: api"} {
+		if !strings.Contains(string(data), want) {
+			t.Fatalf("scaffolded definition missing %q:\n%s", want, data)
+		}
 	}
 }
 

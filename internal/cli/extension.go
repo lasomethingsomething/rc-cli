@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -19,6 +20,63 @@ import (
 // separated by dashes, starting with a letter.
 var slugPattern = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
 
+// interfaceTypePattern is the shape of an interface type name: lowercase words
+// with dashes or underscores, starting with a letter (e.g. service, key_value).
+var interfaceTypePattern = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
+
+// maxInterfaceTypes caps how many interface types a scaffolded extension
+// declares: an extension's vocabulary is meant to stay small (three or less).
+const maxInterfaceTypes = 3
+
+// defaultInterfaceType is declared when no interface types are given.
+const defaultInterfaceType = "service"
+
+// normalizeInterfaceTypes flattens comma-separated values, trims them, and
+// validates the list: names must be interface-type slugs, unique, and at most
+// maxInterfaceTypes. Empty input yields the default service type.
+func normalizeInterfaceTypes(values []string) ([]string, error) {
+	var types []string
+	for _, value := range values {
+		for _, name := range strings.Split(value, ",") {
+			if name = strings.TrimSpace(name); name != "" {
+				types = append(types, name)
+			}
+		}
+	}
+	if len(types) == 0 {
+		return []string{defaultInterfaceType}, nil
+	}
+	if len(types) > maxInterfaceTypes {
+		return nil, usageError{fmt.Errorf("at most %d interface types, got %d (%s)", maxInterfaceTypes, len(types), strings.Join(types, ", "))}
+	}
+	seen := make(map[string]bool, len(types))
+	for _, name := range types {
+		if !interfaceTypePattern.MatchString(name) {
+			return nil, usageError{fmt.Errorf("interface type %q must be lowercase letters, digits, dashes or underscores, starting with a letter", name)}
+		}
+		if seen[name] {
+			return nil, usageError{fmt.Errorf("duplicate interface type %q", name)}
+		}
+		seen[name] = true
+	}
+	return types, nil
+}
+
+// chooseWizardInterfaceTypes resolves the interface types from the
+// --interface-types flag, prompting interactively when the flag is absent and
+// stdin is a terminal; an empty answer defaults to service. Non-interactive
+// runs without the flag default to service as well.
+func chooseWizardInterfaceTypes(cmd *cobra.Command, flag []string) ([]string, error) {
+	if len(flag) > 0 || !isTerminal(cmd) {
+		return normalizeInterfaceTypes(flag)
+	}
+	value, err := runWizardInput(cmd, "Interface types for the kind, comma-separated (enter for "+defaultInterfaceType+")", defaultInterfaceType)
+	if err != nil {
+		return nil, err
+	}
+	return normalizeInterfaceTypes(strings.Split(value, ","))
+}
+
 const extensionDefinitionTemplate = `apiVersion: runtimeconditions.io/v1alpha1
 kind: RuntimeConditionsExtensionDefinition
 metadata:
@@ -27,19 +85,16 @@ metadata:
 spec:
   kinds:
   - name: %s
-  interfaceTypes:
-  - name: service
-    targetKind: %s
-  conditionFields:
+%s  conditionFields:
   - name: endpoint
     appliesToKinds:
     - %s
     appliesToInterfaceTypes:
-    - service
+    - %s
   interfaceFields:
   - name: url
     targetKind: %s
-    targetType: service
+    targetType: %s
 `
 
 const extensionExampleTemplate = `apiVersion: runtimeconditions.io/v1alpha1
@@ -58,7 +113,7 @@ conditions:
   - name: example
     kind: %s
     interface:
-      type: service
+      type: %s
       url: https://example.invalid
 `
 
@@ -82,7 +137,9 @@ Kind names must stay namespaced under ` + "`%s.`" + ` (see the extension specifi
 
 // scaffoldExtension writes a base extension template under dir/<namespace>/<name>
 // and returns the created directory. It refuses to overwrite an existing one.
-func scaffoldExtension(stdout io.Writer, dir, namespace, name, version string) (string, error) {
+// interfaceTypes are declared for the kind (default service); the condition and
+// interface fields stay placeholders scoped to the first interface type.
+func scaffoldExtension(stdout io.Writer, dir, namespace, name, version string, interfaceTypes []string) (string, error) {
 	for _, slug := range []struct{ label, value string }{{"namespace", namespace}, {"name", name}} {
 		if !slugPattern.MatchString(slug.value) {
 			return "", usageError{fmt.Errorf("%s %q must be lowercase letters, digits and dashes, starting with a letter", slug.label, slug.value)}
@@ -97,11 +154,21 @@ func scaffoldExtension(stdout io.Writer, dir, namespace, name, version string) (
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
+	interfaceTypes, err := normalizeInterfaceTypes(interfaceTypes)
+	if err != nil {
+		return "", err
+	}
 	kind := namespace + "." + name
 	id := validate.ExtensionIDURL(namespace, name, version)
+	var types strings.Builder
+	types.WriteString("  interfaceTypes:\n")
+	for _, interfaceType := range interfaceTypes {
+		fmt.Fprintf(&types, "  - name: %s\n    targetKind: %s\n", interfaceType, kind)
+	}
+	first := interfaceTypes[0]
 	files := map[string]string{
-		filepath.Join("releases", version, validate.DefinitionFile): fmt.Sprintf(extensionDefinitionTemplate, id, version, kind, kind, kind, kind),
-		filepath.Join("examples", "example-profile.yaml"):           fmt.Sprintf(extensionExampleTemplate, namespace, name, namespace, name, id, version, kind),
+		filepath.Join("releases", version, validate.DefinitionFile): fmt.Sprintf(extensionDefinitionTemplate, id, version, kind, types.String(), kind, first, kind, first),
+		filepath.Join("examples", "example-profile.yaml"):           fmt.Sprintf(extensionExampleTemplate, namespace, name, namespace, name, id, version, kind, first),
 		"README.md": fmt.Sprintf(extensionReadmeTemplate, namespace, name, namespace),
 	}
 	relative := make([]string, 0, len(files))
@@ -124,14 +191,16 @@ func scaffoldExtension(stdout io.Writer, dir, namespace, name, version string) (
 
 func newExtensionScaffoldCommand() *cobra.Command {
 	var namespace, name, dir, version string
+	var interfaceTypes []string
 	cmd := &cobra.Command{
 		Use:   "scaffold",
 		Short: "Scaffold a new extension definition",
 		Long: "Scaffold a base extension template under <dir>/<namespace>/<name>: a first release " +
-			"definition, an example Profile, and a README. The namespace and name are prompted for " +
-			"when not passed as flags and stdin is a terminal. Kind names are generated namespaced under " +
-			"<namespace>. as the specification requires.",
-		Example:           "  rc extension scaffold --namespace acme --name widgets\n  rc extension scaffold --dir ~/extensions/catalog",
+			"definition, an example Profile, and a README. The definition declares the kind and its " +
+			"interface types (default service, at most three), with placeholder condition and interface " +
+			"fields. The namespace and name are prompted for when not passed as flags and stdin is a " +
+			"terminal. Kind names are generated namespaced under <namespace>. as the specification requires.",
+		Example:           "  rc extension scaffold --namespace acme --name widgets\n  rc extension scaffold --namespace acme --name widgets --interface-types service,http\n  rc extension scaffold --dir ~/extensions/catalog",
 		Args:              usageArgs(cobra.NoArgs),
 		ValidArgsFunction: cobra.NoFileCompletions,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -143,8 +212,12 @@ func newExtensionScaffoldCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			interfaceTypes, err = chooseWizardInterfaceTypes(cmd, interfaceTypes)
+			if err != nil {
+				return err
+			}
 			fmt.Fprintln(cmd.OutOrStdout(), "Scaffolding extension:")
-			target, err := scaffoldExtension(cmd.OutOrStdout(), dir, namespace, name, version)
+			target, err := scaffoldExtension(cmd.OutOrStdout(), dir, namespace, name, version, interfaceTypes)
 			if err != nil {
 				return err
 			}
@@ -157,6 +230,7 @@ func newExtensionScaffoldCommand() *cobra.Command {
 	cmd.Flags().StringVar(&name, "name", "", "extension or service name, e.g. eventgrid, api, bot, sqlite (required when not interactive)")
 	cmd.Flags().StringVar(&dir, "dir", ".", "parent directory to create <namespace>/<name> in (in the extensions repo, use --dir catalog)")
 	cmd.Flags().StringVar(&version, "version", "0.1.0", "version of the first release to scaffold")
+	cmd.Flags().StringSliceVar(&interfaceTypes, "interface-types", nil, "interface types to declare for the kind, comma-separated (default \"service\", at most 3; prompted when interactive)")
 	return cmd
 }
 
