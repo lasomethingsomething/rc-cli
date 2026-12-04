@@ -210,6 +210,8 @@ func TestWizardExtensionTask(t *testing.T) {
 		"Stage 1 done: extension scaffolded at",
 		"acme/widgets@0.1.0: valid",
 		"Stage 2 done",
+		"Stage 3 (bindings):",
+		"skipped",
 		"catalog/acme/widgets",
 	} {
 		if !strings.Contains(out, want) {

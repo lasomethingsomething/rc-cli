@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/key"
@@ -199,6 +200,7 @@ func extensionStages() []wizardStage {
 	return []wizardStage{
 		{"scaffold", "scaffold a new extension definition"},
 		{"validate", "validate it against the extension specification"},
+		{"bindings", "optionally generate local bindings for one language (go) with rc bindings generate"},
 		{"next", "contribute it: in the extensions repo it lives under catalog/, then open a PR"},
 	}
 }
@@ -253,10 +255,83 @@ func chooseWizardTask(cmd *cobra.Command, flag string) (wizardTask, error) {
 	return wizardTask{}, usageError{fmt.Errorf("unknown task %q", chosen)}
 }
 
+// chooseWizardBindingsLanguage resolves the local bindings language from
+// --bindings-language. Only go is supported, because rc links the Go emitter
+// and profiler natively; interactively the user may also skip. Non-interactive
+// runs without the flag skip, and the next-steps stage says how to opt in.
+func chooseWizardBindingsLanguage(cmd *cobra.Command, flag string) (string, error) {
+	if flag != "" {
+		if flag != "go" {
+			return "", usageError{fmt.Errorf("unknown bindings language %q: local generation supports only \"go\"", flag)}
+		}
+		return flag, nil
+	}
+	if !isTerminal(cmd) {
+		return "", nil
+	}
+	return runWizardSelect(cmd, "Generate local bindings for which language?", []huh.Option[string]{
+		huh.NewOption("Go (built into rc)", "go"),
+		huh.NewOption("Skip for now", ""),
+	})
+}
+
+// runWizardBindingsGenerate runs `rc bindings generate` against the freshly
+// scaffolded extension: a minimal local package project in a temp dir points
+// at the extension definition through an override, and the one language
+// target is generated into out.
+func runWizardBindingsGenerate(cmd *cobra.Command, execute bindingExecution, extensionID, definitionFile, namespace, name, version, language, out string) error {
+	work, err := os.MkdirTemp("", "rc-bindings-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(work)
+	packageKey := name
+	packages := fmt.Sprintf(`apiVersion: runtimeconditions.io/package-catalog/v1alpha1
+kind: RuntimeConditionsPackageCatalog
+repositoryUrl: https://github.com/runtimeconditions/extensions
+packages:
+  %s:
+    rootExtension: %s
+    coreProfileSchemaVersion: %s
+    languages:
+      %s:
+        coordinate: runtimeconditions.io/x/rc/%s/%s
+        name: %s
+        version: %s
+        sourceDirectory: bindings/%s/%s
+        languageVersion: %s
+        publicationMode: github-tag
+`, packageKey, extensionID, coreSchemaVersion, language, namespace, name, name, version, name, language, strings.TrimPrefix(runtime.Version(), "go"))
+	toolchain := "apiVersion: runtimeconditions.io/toolchain-lock/v1alpha1\nkind: RuntimeConditionsToolchainLock\nstatus: development\n"
+	if err := os.WriteFile(filepath.Join(work, "packages.yaml"), []byte(packages), 0o644); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(work, "toolchain.lock.yaml"), []byte(toolchain), 0o644); err != nil {
+		return err
+	}
+	bindings := newBindingCommands(execute, bindingProfilerFunc)
+	bindings.SetIn(cmd.InOrStdin())
+	bindings.SetOut(cmd.OutOrStdout())
+	bindings.SetErr(cmd.ErrOrStderr())
+	bindings.SetArgs([]string{
+		"generate",
+		"--output", out,
+		"--packages", filepath.Join(work, "packages.yaml"),
+		"--toolchain-lock", filepath.Join(work, "toolchain.lock.yaml"),
+		"--extension-override", extensionID + "=" + definitionFile,
+		"--target", packageKey + ":" + language,
+	})
+	return bindings.ExecuteContext(cmd.Context())
+}
+
 // runWizardExtension runs the extension contributor track: scaffold a new
-// extension under dir, then validate it.
-func runWizardExtension(cmd *cobra.Command, dir, namespace, name, version string, interfaceTypes []string, palette wizardPalette) error {
+// extension under dir, validate it, optionally generate local bindings, then
+// print the contribution steps.
+func runWizardExtension(cmd *cobra.Command, dir, namespace, name, version string, interfaceTypes []string, bindingsLanguage, bindingsOut string, bindingsExecute bindingExecution, palette wizardPalette) error {
 	stdout := cmd.OutOrStdout()
+	if version == "" {
+		version = "0.1.0"
+	}
 	namespace, err := chooseWizardInput(cmd, namespace, "Namespace (e.g. azure, stripe, slack, rc)", "namespace")
 	if err != nil {
 		return err
@@ -284,7 +359,35 @@ func runWizardExtension(cmd *cobra.Command, dir, namespace, name, version string
 		return err
 	}
 	fmt.Fprintln(stdout, palette.done.Render("Stage 2 done"))
-	fmt.Fprintf(stdout, "\n%s\n", palette.name.Render("Stage 3 (next steps):"))
+	bindingsLanguage, err = chooseWizardBindingsLanguage(cmd, bindingsLanguage)
+	if err != nil {
+		return err
+	}
+	if bindingsLanguage == "" {
+		fmt.Fprintf(stdout, "\n%s %s\n", palette.name.Render("Stage 3 (bindings):"), palette.detail.Render("skipped; re-run with --bindings-language go to generate local Go bindings"))
+	} else {
+		definitionFile := filepath.Join(target, "releases", version, validate.DefinitionFile)
+		extensionID := validate.ExtensionIDURL(namespace, name, version)
+		out := bindingsOut
+		if out == "" {
+			out = filepath.Join(target, "bindings", bindingsLanguage)
+			if isTerminal(cmd) {
+				entered, ierr := runWizardInput(cmd, "Output directory for the generated bindings", out)
+				if ierr != nil {
+					return ierr
+				}
+				if entered != "" {
+					out = entered
+				}
+			}
+		}
+		fmt.Fprintf(stdout, "\n%s generating local %s bindings for %s into %s\n", palette.name.Render("Stage 3 (bindings):"), bindingsLanguage, namespace+"/"+name, out)
+		if err := runWizardBindingsGenerate(cmd, bindingsExecute, extensionID, definitionFile, namespace, name, version, bindingsLanguage, out); err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "%s bindings written to %s\n", palette.done.Render("Stage 3 done:"), out)
+	}
+	fmt.Fprintf(stdout, "\n%s\n", palette.name.Render("Stage 4 (next steps):"))
 	fmt.Fprintf(stdout, "  %s in a clone of runtimeconditions/extensions, place it at catalog/%s/%s and run: rc extension validate catalog/%s/%s\n", palette.label.Render("-"), namespace, name, namespace, name)
 	fmt.Fprintf(stdout, "  %s edit %s, then open a PR\n", palette.label.Render("-"), filepath.Join(target, "releases", version, validate.DefinitionFile))
 	fmt.Fprintf(stdout, "\n%s\n", palette.done.Render("Wizard complete: extension scaffolded and validated at "+target+"; the steps above contribute it."))
@@ -666,8 +769,8 @@ func printWizardNextCommands(stdout io.Writer, id, profilePath string) {
 	}
 }
 
-func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profileValidateAPI, runner devBinderRunner) *cobra.Command {
-	var task, language, dir, out, next, namespace, name, version string
+func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profileValidateAPI, runner devBinderRunner, bindingsExecute bindingExecution) *cobra.Command {
+	var task, language, dir, out, next, namespace, name, version, bindingsLanguage, bindingsOut string
 	var catalogs, interfaceTypes []string
 	cmd := &cobra.Command{
 		Use:   "wizard",
@@ -691,7 +794,7 @@ func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profil
 			}
 			printWizardHeader(stdout, palette, chosenTask, stages)
 			if chosenTask.id == "extension" {
-				return runWizardExtension(cmd, dir, namespace, name, version, interfaceTypes, palette)
+				return runWizardExtension(cmd, dir, namespace, name, version, interfaceTypes, bindingsLanguage, bindingsOut, bindingsExecute, palette)
 			}
 			dir, err = chooseWizardDir(cmd, dir)
 			if err != nil {
@@ -808,5 +911,7 @@ func newWizardCommand(deps Dependencies, goAPI goProfilerAPI, validateAPI profil
 	cmd.Flags().StringVar(&name, "name", "", "extension name for the extension task (required when not interactive)")
 	cmd.Flags().StringVar(&version, "version", "0.1.0", "version of the first extension release to scaffold")
 	cmd.Flags().StringSliceVar(&interfaceTypes, "interface-types", nil, "interface types to declare in the scaffolded extension, comma-separated (extension task only; default \"service\", at most 3)")
+	cmd.Flags().StringVar(&bindingsLanguage, "bindings-language", "", "generate local bindings for this language in the extension task (only go; skipped when not interactive)")
+	cmd.Flags().StringVar(&bindingsOut, "bindings-out", "", "output directory for generated bindings (extension task; default <extension dir>/bindings/<language>)")
 	return cmd
 }

@@ -15,11 +15,16 @@ import (
 type bindingExecution func(context.Context, string, string, orchestrator.Options, io.Writer, io.Writer) error
 type bindingProfiler func() (orchestrator.ProfilerIdentity, error)
 
+// defaultBindingExecution is the production entrypoint of the bindings pipeline.
+var defaultBindingExecution bindingExecution = orchestrator.Execute
+
+func bindingProfilerFunc() (orchestrator.ProfilerIdentity, error) {
+	info, _ := debug.ReadBuildInfo()
+	return bindingProfilerIdentity(info)
+}
+
 func newBindingsCommand() *cobra.Command {
-	return newBindingCommands(orchestrator.Execute, func() (orchestrator.ProfilerIdentity, error) {
-		info, _ := debug.ReadBuildInfo()
-		return bindingProfilerIdentity(info)
-	})
+	return newBindingCommands(defaultBindingExecution, bindingProfilerFunc)
 }
 
 // Execution is injected only for command tests; production calls Execute directly.

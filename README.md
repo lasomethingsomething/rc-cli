@@ -34,7 +34,11 @@ fulfillment. The extension track scaffolds a new extension definition — asking
 for the interface types to declare (enter for `service`, up to three), which
 also seeds the placeholder condition and interface fields — and validates it;
 the same operations are also available as `rc extension scaffold
---interface-types service,http` and `rc extension validate`.
+--interface-types service,http` and `rc extension validate`. It can then
+generate local bindings for the scaffolded extension in one language (Go,
+built into rc) via the built-in `rc bindings generate` pipeline, writing them
+to `<extension>/bindings/go` unless `--bindings-out` says otherwise — skip it
+and re-run with `--bindings-language go` later if you prefer.
 
 The `local` fulfillment clones [rc-demos](https://github.com/runtimeconditions/rc-demos)
 next to the workload when missing and runs its dev binder

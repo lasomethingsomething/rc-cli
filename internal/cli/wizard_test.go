@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/runtimeconditions/extensions/tooling/extension-bindings/orchestrator"
 	"github.com/runtimeconditions/rc-cli/internal/plugins"
 	"github.com/runtimeconditions/rc-cli/internal/process"
 )
@@ -40,16 +41,21 @@ func TestWizardUnknownLanguage(t *testing.T) {
 
 // testWizardRoot builds the root command with the wizard wired to fake
 // dependencies, the same way testGoRoot swaps in a fake Go profiler API.
-func testWizardRoot(deps Dependencies, api goProfilerAPI, validateAPI profileValidateAPI) (*cobra.Command, *bytes.Buffer, *bytes.Buffer) {
-	return testWizardRootWithRunner(deps, api, validateAPI, func(string, io.Writer, io.Writer) error { return nil })
+// unexpectedBindings fails tests that reach the bindings pipeline without meaning to.
+var unexpectedBindings bindingExecution = func(context.Context, string, string, orchestrator.Options, io.Writer, io.Writer) error {
+	return errors.New("bindings execution not expected in this test")
 }
 
-func testWizardRootWithRunner(deps Dependencies, api goProfilerAPI, validateAPI profileValidateAPI, runner devBinderRunner) (*cobra.Command, *bytes.Buffer, *bytes.Buffer) {
+func testWizardRoot(deps Dependencies, api goProfilerAPI, validateAPI profileValidateAPI) (*cobra.Command, *bytes.Buffer, *bytes.Buffer) {
+	return testWizardRootWithRunner(deps, api, validateAPI, func(string, io.Writer, io.Writer) error { return nil }, unexpectedBindings)
+}
+
+func testWizardRootWithRunner(deps Dependencies, api goProfilerAPI, validateAPI profileValidateAPI, runner devBinderRunner, bindings bindingExecution) (*cobra.Command, *bytes.Buffer, *bytes.Buffer) {
 	var out, errOut bytes.Buffer
 	root := NewRootCommand(BuildInfo{}, IOStreams{Out: &out, ErrOut: &errOut})
 	current, _, _ := root.Find([]string{"wizard"})
 	root.RemoveCommand(current)
-	root.AddCommand(newWizardCommand(deps, api, validateAPI, runner))
+	root.AddCommand(newWizardCommand(deps, api, validateAPI, runner, bindings))
 	return root, &out, &errOut
 }
 
@@ -186,7 +192,7 @@ func TestWizardNextLocalRunsTheDevBinder(t *testing.T) {
 		fmt.Fprintf(stdout, "running: %s\n", command)
 		return nil
 	}
-	root, out, _ := testWizardRootWithRunner(DefaultDependencies(), testGoAPI(), fakeValidateAPI(nil), runner)
+	root, out, _ := testWizardRootWithRunner(DefaultDependencies(), testGoAPI(), fakeValidateAPI(nil), runner, unexpectedBindings)
 	root.SetArgs([]string{"wizard", "--language", "go", "--dir", project, "--out", profilePath, "--next", "local"})
 	if err := root.Execute(); err != nil {
 		t.Fatalf("execute: %v", err)
@@ -339,7 +345,7 @@ func TestWizardNextLocalSkipsBinderWhenUnfulfillable(t *testing.T) {
 		runnerCalled = true
 		return nil
 	}
-	root, out, _ := testWizardRootWithRunner(DefaultDependencies(), api, fakeValidateAPI(nil), runner)
+	root, out, _ := testWizardRootWithRunner(DefaultDependencies(), api, fakeValidateAPI(nil), runner, unexpectedBindings)
 	root.SetArgs([]string{"wizard", "--language", "go", "--dir", project, "--out", profilePath, "--next", "local"})
 	if err := root.Execute(); err != nil {
 		t.Fatalf("execute: %v", err)
@@ -410,7 +416,7 @@ func TestWizardNextLocalRepairsThenRunsBinder(t *testing.T) {
 		runnerCalled = true
 		return nil
 	}
-	root, out, _ := testWizardRootWithRunner(DefaultDependencies(), api, fakeValidateAPI(nil), runner)
+	root, out, _ := testWizardRootWithRunner(DefaultDependencies(), api, fakeValidateAPI(nil), runner, unexpectedBindings)
 	root.SetArgs([]string{"wizard", "--language", "go", "--dir", project, "--out", profilePath, "--next", "local", "--catalog", catalog})
 	if err := root.Execute(); err != nil {
 		t.Fatalf("execute: %v", err)
@@ -451,5 +457,82 @@ func TestDecideLocalAction(t *testing.T) {
 		if got := decideLocalAction(tc.interactive, tc.unconfigured); got != tc.want {
 			t.Errorf("decideLocalAction(interactive=%v, unconfigured=%d) = %v, want %v", tc.interactive, tc.unconfigured, got, tc.want)
 		}
+	}
+}
+
+// stageFakeBindingTooling creates the share/rc/extension-bindings layout next
+// to the test binary so installedBindingTooling accepts the executable.
+func stageFakeBindingTooling(t *testing.T) {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := filepath.EvalSymlinks(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := filepath.Clean(filepath.Join(filepath.Dir(resolved), "..", "share", "rc", "extension-bindings", "model"))
+	if err := os.MkdirAll(model, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(model, "runtimeconditions.binding-model.schema.yaml"), []byte("type: object\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWizardExtensionTaskBindingsGenerate(t *testing.T) {
+	stageFakeBindingTooling(t)
+	dir := t.TempDir()
+	var operation string
+	var recorded orchestrator.Options
+	var packagesData []byte
+	execute := func(_ context.Context, _, name string, o orchestrator.Options, _, _ io.Writer) error {
+		operation = name
+		recorded = o
+		var err error
+		if packagesData, err = os.ReadFile(o.Packages); err != nil {
+			return fmt.Errorf("packages file unreadable: %w", err)
+		}
+		if _, err := os.Stat(o.ToolchainLock); err != nil {
+			return fmt.Errorf("toolchain lock unreadable: %w", err)
+		}
+		return nil
+	}
+	root, out, errOut := testWizardRootWithRunner(DefaultDependencies(), testGoAPI(), fakeValidateAPI(nil), func(string, io.Writer, io.Writer) error { return nil }, execute)
+	root.SetArgs([]string{"wizard", "--task", "extension", "--namespace", "acme", "--name", "widgets", "--dir", dir, "--bindings-language", "go"})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("execute: %v (stderr %q)", err, errOut.String())
+	}
+	if operation != "generate" {
+		t.Fatalf("operation=%q, want generate", operation)
+	}
+	wantID := "https://runtimeconditions.io/extensions/acme/widgets/0.1.0/runtimeconditions.extension.yaml"
+	wantDef := filepath.Join(dir, "acme", "widgets", "releases", "0.1.0", "runtimeconditions.extension.yaml")
+	if len(recorded.Targets) != 1 || recorded.Targets[0] != "widgets:go" {
+		t.Fatalf("targets=%v, want [widgets:go]", recorded.Targets)
+	}
+	if len(recorded.Overrides) != 1 || recorded.Overrides[0] != wantID+"="+wantDef {
+		t.Fatalf("overrides=%v, want [%s=%s]", recorded.Overrides, wantID, wantDef)
+	}
+	if want := filepath.Join(dir, "acme", "widgets", "bindings", "go"); recorded.Output != want {
+		t.Fatalf("output=%q, want %q", recorded.Output, want)
+	}
+	for _, want := range []string{"rootExtension: " + wantID, "coreProfileSchemaVersion: 0.4.0", "publicationMode: github-tag"} {
+		if !strings.Contains(string(packagesData), want) {
+			t.Fatalf("packages.yaml missing %q:\n%s", want, packagesData)
+		}
+	}
+	for _, want := range []string{"Stage 3 (bindings):", "Stage 3 done:", "bindings written to"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("output missing %q:\n%s", want, out.String())
+		}
+	}
+}
+
+func TestWizardExtensionBindingsLanguageRejected(t *testing.T) {
+	code, _, errOut := invoke(t, "wizard", "--task", "extension", "--namespace", "acme", "--name", "widgets", "--dir", t.TempDir(), "--bindings-language", "rust")
+	if code != 2 || !strings.Contains(errOut, `unknown bindings language "rust"`) {
+		t.Fatalf("code=%d errOut=%q", code, errOut)
 	}
 }
